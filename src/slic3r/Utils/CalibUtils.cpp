@@ -30,7 +30,7 @@ const double MAX_PA_K_VALUE = 2.0;
 static const double MIN_PA_K_VALUE_STEP = 0.001;
 
 std::shared_ptr<PrintJob> CalibUtils::print_job;
-wxString wxstr_temp_dir = fs::path(fs::temp_directory_path() / "calib").wstring();
+wxString wxstr_temp_dir = fs::path(fs::temp_directory_path() / "solar3d_calib").wstring();
 static const std::string temp_dir = wxstr_temp_dir.utf8_string();
 static const std::string temp_gcode_path = temp_dir + "/temp.gcode";
 static const std::string path            = temp_dir + "/test.3mf";

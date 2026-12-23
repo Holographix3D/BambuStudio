@@ -1810,12 +1810,12 @@ wxWindow *PreferencesDialog::create_other_tab()
 
 #ifdef _WIN32
     // ---- Associate Files To Bambu Studio (Windows only) ----
-    auto title_associate_file = create_item_title(_L("Associate Files To Bambu Studio"), scrolled, _L("Associate Files To Bambu Studio"));
-    auto item_associate_3mf   = create_item_checkbox(_L("Associate .3mf files to Bambu Studio"), scrolled,
+    auto title_associate_file = create_item_title(_L("Associate Files To Solar3D Fusion"), scrolled, _L("Associate Files To Solar3D Fusion"));
+    auto item_associate_3mf   = create_item_checkbox(_L("Associate .3mf files to Solar3D Fusion"), scrolled,
                                                      _L("If enabled, sets Bambu Studio as default application to open .3mf files"), 50, "associate_3mf");
-    auto item_associate_stl   = create_item_checkbox(_L("Associate .stl files to Bambu Studio"), scrolled,
+    auto item_associate_stl   = create_item_checkbox(_L("Associate .stl files to Solar3D Fusion"), scrolled,
                                                      _L("If enabled, sets Bambu Studio as default application to open .stl files"), 50, "associate_stl");
-    auto item_associate_step  = create_item_checkbox(_L("Associate .step/.stp files to Bambu Studio"), scrolled,
+    auto item_associate_step  = create_item_checkbox(_L("Associate .step/.stp files to Solar3D Fusion"), scrolled,
                                                      _L("If enabled, sets Bambu Studio as default application to open .step files"), 50, "associate_step");
     sizer->Add(title_associate_file, wxSizerFlags().Expand().Border(wxTOP, FromDIP(16)));
     sizer->Add(wrap_option_row(scrolled, item_associate_3mf), flags);

@@ -162,7 +162,7 @@ jobs:
         if: inputs.os == 'windows-latest'
         working-directory: ${{ github.workspace }}
         shell: cmd
-        run: '"C:/Program Files/7-Zip/7z.exe" a -tzip BambuStudio_Windows_${{ env.ver }}_portable.zip ${{ github.workspace }}/install-dir'
+        run: '"C:/Program Files/7-Zip/7z.exe" a -tzip Solar3D_Fusion_Windows_${{ env.ver }}_portable.zip ${{ github.workspace }}/install-dir'
 
       - name: Pack app ARM64
         if: inputs.os == 'windows-11-arm'
@@ -180,8 +180,8 @@ jobs:
         if: inputs.os == 'windows-latest'
         uses: actions/upload-artifact@v6
         with:
-          name: BambuStudio_Windows_${{ env.ver }}_portable
-          path: ${{ github.workspace }}/BambuStudio_Windows_${{ env.ver }}_portable.zip
+          name: Solar3D_Fusion_Windows_${{ env.ver }}_portable
+          path: ${{ github.workspace }}/Solar3D_Fusion_Windows_${{ env.ver }}_portable.zip
 
       - name: Upload artifacts Win ARM64 zip
         if: inputs.os == 'windows-11-arm'
