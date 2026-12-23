@@ -1,3 +1,4 @@
+#include "slic3r/Utils/FlashforgeHost.hpp"
 #include "MainFrame.hpp"
 #include "GLToolbar.hpp"
 #include <wx/panel.h>
@@ -1346,7 +1347,7 @@ void MainFrame::update_title()
         m_topbar->SetTitle(title);
     // Also reflect the "*" in the window/taskbar title, which set_project_name builds
     // as "<name> - BambuStudio".
-    SetTitle(title + " - BambuStudio");
+    SetTitle(title + " - Solar3D Fusion");
 #else
     SetTitle(title);
 #ifdef __APPLE__
@@ -1675,6 +1676,19 @@ void MainFrame::init_tabpanel()
         Bind(EVT_LOAD_PRINTER_URL, [this](wxCommandEvent &evt) {
             wxString url = evt.GetString();
             //select_tab(MainFrame::tpMonitor);
+            // Solar3D Fusion: Flashforge printers on stock firmware get the built-in status page
+            if (wxGetApp().preset_bundle != nullptr) {
+                const DynamicPrintConfig &cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+                const auto *ht = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
+                bool own_page = cfg.has("print_host_webui") && !cfg.opt_string("print_host_webui").empty();
+                if (ht && ht->value == htFlashforge && !own_page && cfg.has("print_host") && !cfg.opt_string("print_host").empty()) {
+                    m_printer_view->start_flashforge(FlashforgeHost::ip_of(cfg.opt_string("print_host")),
+                                                     cfg.has("printhost_user") ? cfg.opt_string("printhost_user") : "",
+                                                     cfg.has("printhost_apikey") ? cfg.opt_string("printhost_apikey") : "");
+                    return;
+                }
+            }
+            m_printer_view->stop_flashforge();
             m_printer_view->load_url(url);
         });
         m_printer_view->Hide();

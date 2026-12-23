@@ -2780,14 +2780,15 @@ void GUI_App::init_app_config()
 
     if (data_dir().empty()) {
         #ifndef __linux__
-            std::string data_dir = wxStandardPaths::Get().GetUserDataDir().ToUTF8().data();
+            // Solar3D Fusion: keep settings apart from a normal Bambu Studio install
+            std::string data_dir = (boost::filesystem::path(wxStandardPaths::Get().GetUserDataDir().ToUTF8().data()).parent_path() / "Solar3DFusion").string();
         #else
             // Since version 2.3, config dir on Linux is in ${XDG_CONFIG_HOME}.
             // https://github.com/prusa3d/PrusaSlicer/issues/2911
             wxString dir;
             if (! wxGetEnv(wxS("XDG_CONFIG_HOME"), &dir) || dir.empty() )
                 dir = wxFileName::GetHomeDir() + wxS("/.config");
-            std::string data_dir = (dir + "/" + GetAppName()).ToUTF8().data();
+            std::string data_dir = (dir + "/Solar3DFusion").ToUTF8().data();
         #endif
 #if BBL_INTERNAL_TESTING
             data_dir += BBL_INTERNAL_TESTING == 1 ? "Internal" : "Beta";

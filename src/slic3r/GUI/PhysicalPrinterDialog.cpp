@@ -444,6 +444,12 @@ void PhysicalPrinterDialog::update(bool printer_change)
             m_optgroup->show_field("printhost_apikey", auth_type == AuthorizationType::atKeyPassword);
             for (const char* opt_key : { "printhost_user", "printhost_password" })
                 m_optgroup->show_field(opt_key, auth_type == AuthorizationType::atUserPassword);
+        } else if (opt->value == htFlashforge) {
+            // Solar3D Fusion: AD5X / 5M need the serial number (User) and check code (API Key)
+            m_optgroup->hide_field("printhost_authorization_type");
+            m_optgroup->show_field("printhost_apikey", true);
+            m_optgroup->show_field("printhost_user", true);
+            m_optgroup->hide_field("printhost_password");
         } else {
             m_optgroup->hide_field("printhost_authorization_type");
             m_optgroup->show_field("printhost_apikey", true);
@@ -501,8 +507,18 @@ void PhysicalPrinterDialog::update_host_type(bool printer_change)
     };
     if ((printer_change && all_presets_are_from_mk3_family) || all_presets_are_from_mk3_family)
         set_to_choice_and_config(htPrusaLink);  
-    else if ((printer_change && !all_presets_are_from_mk3_family) || (!all_presets_are_from_mk3_family && m_config->option<ConfigOptionEnum<PrintHostType>>("host_type")->value == htPrusaLink))
-        set_to_choice_and_config(htOctoPrint);
+    else if ((printer_change && !all_presets_are_from_mk3_family) || (!all_presets_are_from_mk3_family && m_config->option<ConfigOptionEnum<PrintHostType>>("host_type")->value == htPrusaLink)) {
+        // Solar3D Fusion: pick the right connection for Flashforge and Klipper printers
+        std::string model = m_config->has("printer_model") ? m_config->opt_string("printer_model") : "";
+        bool klipper = false;
+        if (const auto* fl = m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")) klipper = fl->value == gcfKlipper;
+        if (boost::icontains(model, "Flashforge") || boost::icontains(model, "AD5X") || boost::icontains(model, "Adventurer 5M"))
+            set_to_choice_and_config(htFlashforge);
+        else if (klipper || boost::icontains(model, "Snapmaker U1"))
+            set_to_choice_and_config(htMoonraker);
+        else
+            set_to_choice_and_config(htOctoPrint);
+    }
     else
         choice->set_value(m_config->option("host_type")->getInt());
 }

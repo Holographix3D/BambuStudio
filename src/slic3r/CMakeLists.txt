@@ -749,6 +749,10 @@ set(SLIC3R_GUI_SOURCES
     Utils/ColorSpaceConvert.cpp
     Utils/OctoPrint.hpp
     Utils/OctoPrint.cpp
+    Utils/Moonraker.hpp
+    Utils/Moonraker.cpp
+    Utils/FlashforgeHost.hpp
+    Utils/FlashforgeHost.cpp
     Utils/PrintHost.hpp
     Utils/PrintHost.cpp
     Utils/NetworkAgent.cpp

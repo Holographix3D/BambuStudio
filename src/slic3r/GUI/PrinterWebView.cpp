@@ -14,6 +14,11 @@
 #include "DeviceWeb/DeviceWebHealth.hpp"
 #include "Widgets/WebViewTraceLogger.hpp"
 #include "libslic3r/Log.hpp"
+#include "libslic3r/Utils.hpp"
+#include "slic3r/Utils/Http.hpp"
+#include "slic3r/Utils/FlashforgeHost.hpp"
+#include <thread>
+#include <wx/weakref.h>
 
 namespace pt = boost::property_tree;
 
@@ -63,11 +68,16 @@ PrinterWebView::PrinterWebView(wxWindow *parent, const wxString &view_name, WebV
     //Connect the idle events
     Bind(wxEVT_CLOSE_WINDOW, &PrinterWebView::OnClose, this);
 
+    m_ff_busy = std::make_shared<std::atomic<bool>>(false);
+    m_ff_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) { poll_flashforge(); }, m_ff_timer.GetId());
+
  }
 
 PrinterWebView::~PrinterWebView()
 {
     BOOST_LOG_TRIVIAL(info) << "Start";
+    m_ff_timer.Stop();
     SetEvtHandlerEnabled(false);
 
     BOOST_LOG_TRIVIAL(info) << "End";
@@ -97,6 +107,69 @@ void PrinterWebView::UpdateState() {
 void PrinterWebView::OnClose(wxCloseEvent& evt)
 {
     this->Hide();
+}
+
+// ---------- Solar3D Fusion: Flashforge AD5X / 5M live status ----------
+void PrinterWebView::start_flashforge(const std::string& ip, const std::string& serial, const std::string& check_code)
+{
+    m_ff_ip = ip; m_ff_serial = serial; m_ff_code = check_code;
+    wxString page = wxString::Format("file://%s/web/flashforge/index.html?ip=%s", from_u8(resources_dir()), from_u8(ip));
+    load_url(page);
+    m_ff_timer.Start(3000);
+    poll_flashforge();
+}
+
+void PrinterWebView::stop_flashforge()
+{
+    m_ff_timer.Stop();
+    m_ff_ip.clear();
+}
+
+static std::string ff_js_string(const wxString& s)
+{
+    std::string in = s.ToUTF8().data(), out = "\"";
+    for (char c : in) {
+        if (c == '"' || c == '\\') { out += '\\'; out += c; }
+        else if (c == '\n') out += "\\n";
+        else if ((unsigned char)c >= 0x20) out += c;
+    }
+    return out + "\"";
+}
+
+void PrinterWebView::poll_flashforge()
+{
+    if (m_ff_ip.empty() || m_browser == nullptr || !IsShownOnScreen()) return;
+    if (m_ff_busy->exchange(true)) return; // previous request still running
+    std::shared_ptr<std::atomic<bool>> busy = m_ff_busy;
+    std::string url  = FlashforgeHost::detail_url(m_ff_ip);
+    std::string body = FlashforgeHost::detail_body(m_ff_serial, m_ff_code);
+    bool missing = m_ff_serial.empty() || m_ff_code.empty();
+    wxWeakRef<PrinterWebView> self(this);
+    std::thread([self, busy, url, body, missing]() {
+        std::string script;
+        if (missing) {
+            script = "window.ffError && window.ffError(" + ff_js_string(_L("Add the printer's serial number and check code in the printer connection settings.")) + ")";
+        } else {
+            std::string reply; std::string err; bool ok = false;
+            auto http = Http::post(url);
+            http.header("Content-Type", "application/json")
+                .set_post_body(body)
+                .timeout_connect(4)
+                .timeout_max(8)
+                .on_complete([&](std::string b, unsigned) { reply = b; ok = true; })
+                .on_error([&](std::string b, std::string e, unsigned) { err = e; })
+                .perform_sync();
+            wxString msg;
+            if (ok && FlashforgeHost::reply_ok(reply, msg))
+                script = "window.ffUpdate && window.ffUpdate(" + reply + ")";
+            else
+                script = "window.ffError && window.ffError(" + ff_js_string(ok ? msg : wxString::FromUTF8(("Can't reach the printer: " + err).c_str())) + ")";
+        }
+        wxTheApp->CallAfter([self, busy, script]() {
+            busy->store(false);
+            if (self && self->m_browser) self->m_browser->RunScript(wxString::FromUTF8(script.c_str()));
+        });
+    }).detach();
 }
 
 } // GUI

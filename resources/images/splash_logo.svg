@@ -1,6 +1,11 @@
-<svg width="94" height="122" viewBox="0 0 94 122" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M50.3856 45.5508V122H94V62.6627L50.3856 45.5508Z" fill="#00AE42"/>
-<path d="M50.3856 0V38.2419L94 55.3884V0H50.3856Z" fill="#00AE42"/>
-<path d="M0 76.4838V0H43.6143V59.3373L0 76.4838Z" fill="#00AE42"/>
-<path d="M0 122V83.7927L43.6143 66.6462V122H0Z" fill="#00AE42"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="94" height="122" viewBox="0 0 94 122">
+<g transform="translate(0,14) scale(0.3671875)"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00D664"/><stop offset="1" stop-color="#008080"/></linearGradient></defs>
+<rect x="4" y="4" width="248" height="248" rx="52" ry="52" fill="url(#g)"/>
+<rect x="96" y="40" width="64" height="38" rx="8" ry="8" fill="#FFFFFF"/>
+<polygon points="108,78 148,78 134,100 122,100" fill="#FFFFFF"/>
+<circle cx="128" cy="111" r="7" fill="#FFFFFF"/>
+<rect x="92" y="128" width="72" height="18" rx="9" ry="9" fill="#FFFFFF"/>
+<rect x="78" y="154" width="100" height="18" rx="9" ry="9" fill="#FFFFFF"/>
+<rect x="64" y="180" width="128" height="18" rx="9" ry="9" fill="#FFFFFF"/>
+<rect x="46" y="208" width="164" height="10" rx="5" ry="5" fill="#FFFFFF" fill-opacity="0.6"/></g>
 </svg>

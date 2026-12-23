@@ -18,6 +18,10 @@
 #include "wx/infobar.h"
 #include "wx/filesys.h"
 #include "wx/fs_arc.h"
+#include "wx/timer.h"
+#include <atomic>
+#include <memory>
+#include <string>
 #include "wx/fs_mem.h"
 #include "wx/stdpaths.h"
 #include <wx/panel.h>
@@ -43,11 +47,20 @@ public:
     void UpdateState();
     void OnClose(wxCloseEvent& evt);
 
+    // Solar3D Fusion: built-in Device page for Flashforge AD5X / 5M (stock firmware has no web page)
+    void start_flashforge(const std::string& ip, const std::string& serial, const std::string& check_code);
+    void stop_flashforge();
+
 private:
 
     wxWebView* m_browser;
     long m_zoomFactor;
     bool m_health_monitoring_available{false};
+
+    wxTimer     m_ff_timer;
+    std::string m_ff_ip, m_ff_serial, m_ff_code;
+    std::shared_ptr<std::atomic<bool>> m_ff_busy;
+    void poll_flashforge();
 
     // DECLARE_EVENT_TABLE()
 };

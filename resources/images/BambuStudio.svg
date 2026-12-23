@@ -1,7 +1,11 @@
-<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M99.7586 128H28.2414C12.6464 128 0 115.354 0 99.7586V28.2414C0 12.6464 12.6464 0 28.2414 0H99.7586C115.354 0 128 12.6464 128 28.2414V99.7586C128 115.354 115.354 128 99.7586 128Z" fill="#00AE42"/>
-<path d="M65.7826 54.5925V101.264H92.3441V65.0528L65.7826 54.5925Z" fill="white"/>
-<path d="M65.7826 26.7924V50.1337L92.3441 60.5939V26.7924H65.7826Z" fill="white"/>
-<path d="M35.0999 73.4637V26.7924H61.6615V63.0147L35.0999 73.4637Z" fill="white"/>
-<path d="M35.0999 101.264V77.9339L61.6615 67.4736V101.264H35.0999Z" fill="white"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<g transform="scale(0.5)"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00D664"/><stop offset="1" stop-color="#008080"/></linearGradient></defs>
+<rect x="4" y="4" width="248" height="248" rx="52" ry="52" fill="url(#g)"/>
+<rect x="96" y="40" width="64" height="38" rx="8" ry="8" fill="#FFFFFF"/>
+<polygon points="108,78 148,78 134,100 122,100" fill="#FFFFFF"/>
+<circle cx="128" cy="111" r="7" fill="#FFFFFF"/>
+<rect x="92" y="128" width="72" height="18" rx="9" ry="9" fill="#FFFFFF"/>
+<rect x="78" y="154" width="100" height="18" rx="9" ry="9" fill="#FFFFFF"/>
+<rect x="64" y="180" width="128" height="18" rx="9" ry="9" fill="#FFFFFF"/>
+<rect x="46" y="208" width="164" height="10" rx="5" ry="5" fill="#FFFFFF" fill-opacity="0.6"/></g>
 </svg>
