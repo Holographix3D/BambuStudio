@@ -18005,7 +18005,7 @@ void Plater::priv::on_action_add_plate(SimpleEvent&)
     if (q != nullptr) {
         // Solar3D Fusion: pick the printer for the new plate
         std::string printer = fusion_pick_printer_for_new_plate();
-        if (printer == "\x01cancel")
+        if (printer == "<<fusion-cancel>>")
             return;
         PresetBundle *bundle = wxGetApp().preset_bundle;
         partplate_list.add_plate();
@@ -20932,7 +20932,7 @@ void Plater::priv::fusion_sync_printer_to_plate()
     update();
 }
 
-// Popup with the printers you've added (one entry per model, no nozzle sizes). "" = same as now, "\x01cancel" = closed.
+// Popup with the printers you've added (one entry per model, no nozzle sizes). "" = same as now, "<<fusion-cancel>>" = closed.
 std::string Plater::priv::fusion_pick_printer_for_new_plate()
 {
     PresetBundle *bundle = wxGetApp().preset_bundle;
@@ -20966,7 +20966,7 @@ std::string Plater::priv::fusion_pick_printer_for_new_plate()
     wxMenu menu;
     menu.Append(wxID_ANY, _L("New plate for:"))->Enable(false);
     menu.AppendSeparator();
-    std::string chosen = "\x01cancel";
+    std::string chosen = "<<fusion-cancel>>";
     for (const auto &it : items) {
         bool is_current = (it.second == edited.name) ||
                           (bundle->printers.find_preset(it.second, false) &&
