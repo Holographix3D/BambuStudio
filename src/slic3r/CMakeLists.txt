@@ -382,6 +382,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/WebViewSecurity.hpp
     GUI/PrinterWebView.cpp
     GUI/PrinterWebView.hpp
+    GUI/FusionPanels.cpp
+    GUI/FusionPanels.hpp
     GUI/WebDownPluginDlg.hpp
     GUI/WebDownPluginDlg.cpp
     GUI/WebGuideDialog.hpp

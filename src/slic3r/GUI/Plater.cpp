@@ -18024,6 +18024,16 @@ void Plater::priv::on_action_add_plate(SimpleEvent&)
             }
         }
         update();
+        if (bundle != nullptr && !printer.empty() && printer != bundle->printers.get_edited_preset().name) {
+            // jump to the new plate: the sidebar and the bed under it switch to its printer
+            const int new_idx = partplate_list.get_plate_count() - 1;
+            wxGetApp().CallAfter([this, new_idx]() {
+                if (new_idx < partplate_list.get_plate_count()) {
+                    q->select_plate(new_idx);
+                    fusion_sync_printer_to_plate();
+                }
+            });
+        }
 
         // BBS set default view
         //q->get_camera().select_view("topfront");
@@ -20900,21 +20910,27 @@ void Plater::priv::fusion_after_printer_switch(bool multi, const std::string &ne
 
 void Plater::priv::fusion_rebuild_plates()
 {
-    partplate_list.fusion_refresh_layout(true);
-    m_fusion_force_bed = true;
-    q->set_bed_shape();
-    m_fusion_force_bed = false;
-    if (view3D) {
-        view3D->reload_scene(false);
-        if (auto *canvas = view3D->get_canvas3d()) canvas->set_as_dirty();
+    // only redo the heavy parts (bed model, scene) when plates actually moved
+    const bool moved = partplate_list.fusion_refresh_layout(true);
+    if (moved) {
+        m_fusion_force_bed = true;
+        q->set_bed_shape();
+        m_fusion_force_bed = false;
+        if (view3D) view3D->reload_scene(false);
+        q->get_camera().requires_zoom_to_plate = REQUIRES_ZOOM_TO_ALL_PLATE;
+    } else {
+        partplate_list.fusion_rebuild_shapes();
     }
-    q->get_camera().requires_zoom_to_plate = REQUIRES_ZOOM_TO_ALL_PLATE;
+    if (view3D)
+        if (auto *canvas = view3D->get_canvas3d()) canvas->set_as_dirty();
 }
 
 void Plater::priv::fusion_sync_printer_to_plate()
 {
     if (m_fusion_syncing || !q->is_view3D_shown() || partplate_list.get_plate_count() <= 1)
         return;
+    if (wxGetApp().app_config && wxGetApp().app_config->get("fusion_sync_sidebar") == "0")
+        return; // turned off in the Fusion tab
     PresetBundle *bundle = wxGetApp().preset_bundle;
     PartPlate    *plate  = partplate_list.get_curr_plate();
     if (bundle == nullptr || plate == nullptr)
@@ -20923,13 +20939,18 @@ void Plater::priv::fusion_sync_printer_to_plate()
     if (name.empty() || name == bundle->printers.get_edited_preset().name || bundle->printers.find_preset(name, false) == nullptr)
         return;
     m_fusion_syncing = true;
-    if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER)) {
-        tab->select_preset(name);
-        q->on_config_change(bundle->full_config());
+    {
+        wxBusyCursor busy;
+        wxWindowUpdateLocker no_flicker(sidebar);
+        if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER)) {
+            tab->select_preset(name);
+            q->on_config_change(bundle->full_config());
+        }
     }
     m_fusion_syncing = false;
-    fusion_rebuild_plates();
-    update();
+    partplate_list.fusion_rebuild_shapes();
+    if (view3D)
+        if (auto *canvas = view3D->get_canvas3d()) canvas->set_as_dirty();
 }
 
 // Popup with the printers you've added (one entry per model, no nozzle sizes). "" = same as now, "<<fusion-cancel>>" = closed.
@@ -20938,6 +20959,8 @@ std::string Plater::priv::fusion_pick_printer_for_new_plate()
     PresetBundle *bundle = wxGetApp().preset_bundle;
     if (bundle == nullptr)
         return "";
+    if (wxGetApp().app_config && wxGetApp().app_config->get("fusion_ask_plate_printer") == "0")
+        return ""; // turned off in the Fusion tab
     const Preset &edited = bundle->printers.get_edited_preset();
     std::vector<std::pair<wxString, std::string>> items; // label, preset name
     std::set<std::string> models;
@@ -32345,6 +32368,13 @@ int Plater::delete_plate(int plate_index)
 
     //need to call update
     update();
+    // Solar3D Fusion: fewer plates may need less room, and the newly selected plate may be another printer
+    if (p->partplate_list.fusion_any_plate_printer()) {
+        wxGetApp().CallAfter([this]() {
+            p->fusion_rebuild_plates();
+            p->fusion_sync_printer_to_plate();
+        });
+    }
     return ret;
 }
 

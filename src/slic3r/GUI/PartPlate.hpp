@@ -250,6 +250,8 @@ public:
 
     // Solar3D Fusion: this plate's own printer (preset name), "" = the project printer.
     std::string fusion_printer_name() const;
+    // how far this plate's buttons, name and number move to follow its own bed edges
+    void fusion_ui_offsets(Vec2d &icons, Vec2d &name, Vec2d &number) const;
     void        fusion_set_printer_name(const std::string &name);
     // Bed outline drawn for this plate when its printer's bed differs from the project printer's.
     struct FusionGeo { GLModel triangles; GLModel exclude; GLModel grid; GLModel grid_bold; };
@@ -881,7 +883,8 @@ public:
     // the bed (printable_area / bed_exclude_area) a plate's own printer uses; false = use the project printer's
     bool fusion_plate_shape(PartPlate *plate, Pointfs &shape, Pointfs &exclude, bool for_size = false) const;
     // re-lay out plates after a plate's printer changed outside a printer switch (moves parts with their plates)
-    void fusion_refresh_layout(bool move_instances = true);
+    bool fusion_refresh_layout(bool move_instances = true); // true = plates moved
+    void fusion_rebuild_shapes();
     void fusion_build_geo(PartPlate *plate, const Pointfs &shape, const Pointfs &exclude);
     void fusion_render_custom_plates(bool bottom, bool force_background_color, bool show_grid);
     void calc_gridlines_into(const ExPolygon &poly, const BoundingBox &pp_bbox, GLModel &grid, GLModel &grid_bold);

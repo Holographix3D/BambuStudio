@@ -136,7 +136,8 @@ void ButtonsListCtrl::Rescale()
             btn->SetMinSize({btn_width_icon * em / 10, btn_height * em / 10});
         } else {
             btn->SetMinSize({btn_width_label_min * em / 10, btn_height * em / 10});
-            btn->SetMaxSize({btn_width_label_max * em / 10, btn_height * em / 10});
+            int fit = btn->GetTextExtent(btn->GetLabel()).GetWidth() + 56 * em / 10;
+            btn->SetMaxSize({std::max(btn_width_label_max * em / 10, fit), btn_height * em / 10});
         }
         btn->Rescale();
     }
@@ -203,7 +204,9 @@ bool ButtonsListCtrl::InsertPage(size_t n, const wxString &text, bool bSelect /*
     } else {
         btn->SetAllowShrink(true);
         btn->SetMinSize({btn_width_label_min * em / 10, btn_height * em / 10});
-        btn->SetMaxSize({btn_width_label_max * em / 10, btn_height * em / 10});
+        // Solar3D Fusion: a tab may grow to fit its whole name (e.g. "Filament Manager") when there is room
+        int fit = btn->GetTextExtent(" " + text).GetWidth() + 56 * em / 10;
+        btn->SetMaxSize({std::max(btn_width_label_max * em / 10, fit), btn_height * em / 10});
     }
 
     StateColor bg_color = StateColor(

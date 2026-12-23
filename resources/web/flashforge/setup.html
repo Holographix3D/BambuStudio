@@ -5,71 +5,126 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Connect your printer</title>
 <style>
-  :root { --bg:#f4f5f7; --card:#fff; --text:#1f2329; --muted:#6b7280; --accent:#00ae42; --line:#e5e7eb; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#1e1f22; --card:#2b2d31; --text:#e8e8e8; --muted:#a0a4ab; --line:#3a3d43; } }
+  :root { --bg:#f2f3f5; --card:#fff; --text:#262e30; --muted:#6b6b6b; --accent:#00ae42; --line:#e4e6ea; --soft:#e8f7ee; --err:#e14747; --track:#e6e9ec; }
+  body.dark { --bg:#2d2d31; --card:#36363b; --text:#efeff0; --muted:#a6a9aa; --line:#47474d; --soft:#24402e; --track:#4a4a50; }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); }
-  .wrap { max-width:720px; margin:48px auto; padding:0 24px; }
-  h1 { font-size:26px; margin:0 0 6px; }
-  .sub { color:var(--muted); margin:0 0 24px; font-size:15px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px 24px; margin-bottom:16px; }
-  ol { margin:0; padding-left:20px; line-height:1.7; font-size:15px; }
-  li b { font-weight:600; }
-  .btn { display:inline-block; background:var(--accent); color:#fff; border:none; border-radius:22px; padding:11px 26px; font-size:15px; font-weight:600; cursor:pointer; }
-  .btn:hover { filter:brightness(1.08); }
-  .note { color:var(--muted); font-size:13px; margin-top:14px; }
-  .fields { display:grid; grid-template-columns:150px 1fr; gap:8px 14px; font-size:14px; margin-top:6px; }
-  .fields div:nth-child(odd) { color:var(--muted); }
-  code { background:rgba(127,127,127,.15); padding:1px 6px; border-radius:5px; }
+  body { margin:0; font-family:"HarmonyOS Sans SC","Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
+  .wrap { max-width:640px; margin:40px auto; padding:0 20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 22px; }
+  .step { display:flex; gap:10px; align-items:center; margin:18px 0 10px; font-weight:600; }
+  .num { width:24px; height:24px; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:13px; flex:none; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .list { display:flex; flex-direction:column; gap:8px; }
+  .dev { display:flex; align-items:center; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:8px; cursor:pointer; background:var(--card); }
+  .dev:hover { border-color:var(--accent); }
+  .dev.sel { border-color:var(--accent); background:var(--soft); }
+  .dev .n { font-weight:600; } .dev .d { color:var(--muted); font-size:12px; }
+  .btn { border:none; border-radius:18px; padding:9px 20px; font-size:14px; font-weight:600; cursor:pointer; background:var(--accent); color:#fff; }
+  .btn.ghost { background:var(--track); color:var(--text); }
+  .btn:disabled { opacity:.5; cursor:default; }
+  input { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font-size:15px; background:var(--bg); color:var(--text); }
+  input:focus { outline:none; border-color:var(--accent); }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  .hint { color:var(--muted); font-size:13px; line-height:1.55; }
+  .hint b { color:var(--text); }
+  .msg { margin-top:12px; padding:10px 12px; border-radius:8px; display:none; }
+  .msg.err { display:block; background:#fdeaea; color:var(--err); }
+  .msg.ok { display:block; background:var(--soft); color:var(--accent); }
+  .row { display:flex; gap:10px; align-items:center; margin-top:14px; }
+  .spin { width:16px; height:16px; border:2px solid var(--track); border-top-color:var(--accent); border-radius:50%; animation:s 1s linear infinite; display:none; }
+  @keyframes s { to { transform:rotate(360deg); } }
+  .manual { color:var(--accent); cursor:pointer; font-size:13px; }
+  .hide { display:none; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1 id="title">Connect your printer</h1>
-  <p class="sub" id="sub">Fusion talks to the printer over your home network.</p>
+  <p class="sub" id="sub">Make sure the printer is on and on the same Wi-Fi or network as this computer.</p>
 
-  <div class="card" id="ff" style="display:none">
-    <ol>
-      <li>On the printer's screen, open <b>Settings → Network</b> and note the <b>IP address</b>.</li>
-      <li>Turn on <b>LAN-only mode</b> there (the printer then shows a <b>check code</b>).</li>
-      <li>Find the <b>serial number</b> under Settings → About (or on the sticker on the back).</li>
-      <li>Click the button below and fill in:</li>
-    </ol>
-    <div class="fields" style="margin-left:20px">
-      <div>Host type</div><div>Flashforge (AD5X / 5M)</div>
-      <div>Host</div><div>the IP address, e.g. <code>192.168.1.50</code></div>
-      <div>User</div><div>the serial number</div>
-      <div>API Key</div><div>the check code</div>
+  <!-- Flashforge (AD5X / 5M): find, pick, type the check code -->
+  <div id="ff" class="hide">
+    <div class="step"><span class="num">1</span>Find your printer</div>
+    <div class="card">
+      <div class="list" id="found"><div class="hint">Looking for printers…</div></div>
+      <div class="row"><button class="btn ghost" onclick="discover()">Search again</button><div class="spin" id="spin"></div>
+        <span class="manual" onclick="manual()">Type the address instead</span></div>
+      <div id="manualbox" class="hide">
+        <label>Printer IP address</label><input id="ip" placeholder="192.168.1.50">
+        <label>Serial number (Settings → About on the printer, or the sticker on the back)</label><input id="serial">
+      </div>
+    </div>
+    <div class="step"><span class="num">2</span>Enter the check code</div>
+    <div class="card">
+      <div class="hint">On the printer: <b>Settings ⚙ → Network → Network Mode → LAN only</b>. The screen then shows a short <b>check code</b>.</div>
+      <label>Check code</label><input id="code" placeholder="e.g. 1a2b3c4d" autocomplete="off">
+      <div class="row"><button class="btn" id="go" onclick="connect()">Connect</button><div class="spin" id="spin2"></div></div>
+      <div class="msg" id="msg"></div>
     </div>
   </div>
 
-  <div class="card" id="kl" style="display:none">
-    <ol>
-      <li>Find the printer's <b>IP address</b> on its screen (network / Wi-Fi settings).</li>
-      <li>Click the button below and fill in:</li>
-    </ol>
-    <div class="fields" style="margin-left:20px">
-      <div>Host type</div><div>Klipper (Moonraker)</div>
-      <div>Host</div><div>the IP address, e.g. <code>192.168.1.60</code></div>
-      <div>API Key</div><div>leave empty unless you set one up</div>
+  <!-- Klipper (Snapmaker U1, ...): just the address -->
+  <div id="kl" class="hide">
+    <div class="step"><span class="num">1</span>Enter the printer's IP address</div>
+    <div class="card">
+      <div class="hint">On the printer's screen, open the network / Wi-Fi settings to see its IP address.</div>
+      <label>Printer IP address</label><input id="klip" placeholder="192.168.1.60">
+      <div class="row"><button class="btn" onclick="connectKl()">Connect</button><div class="spin" id="spin3"></div></div>
+      <div class="msg" id="klmsg"></div>
     </div>
   </div>
 
-  <button class="btn" onclick="openConnection()">Set up connection</button>
-  <p class="note">Then click <b>Test</b> in that window and <b>OK</b>. This page switches to the live printer view by itself.</p>
+  <p class="hint" style="margin-top:22px">Prefer the full settings window? <span class="manual" onclick="send({command:'fusion_open_connection'})">Open connection settings</span></p>
 </div>
 <script>
-  var q = new URLSearchParams(location.search);
-  var type = q.get('type') || 'flashforge';
-  var name = q.get('name') || '';
+  var q = new URLSearchParams(location.search), type = q.get('type') || 'flashforge', name = q.get('name') || '', picked = null;
+  if (q.get('dark') === '1') document.body.classList.add('dark');
   if (name) document.getElementById('title').textContent = 'Connect your ' + name;
-  document.getElementById(type === 'klipper' ? 'kl' : 'ff').style.display = 'block';
-  function openConnection() {
-    var msg = JSON.stringify({ command: 'fusion_open_connection' });
-    try { window.wx.postMessage(msg); } catch (e) {
-      try { window.webkit.messageHandlers.wx.postMessage(msg); } catch (e2) {}
-    }
+  function $(id){ return document.getElementById(id); }
+  function send(o){ var m = JSON.stringify(o); try { window.wx.postMessage(m); } catch(e){ try { window.webkit.messageHandlers.wx.postMessage(m); } catch(e2){} } }
+  function esc(s){ return String(s||'').replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function show(id, cls, text){ var m=$(id); m.className='msg '+cls; m.textContent=text; }
+  function manual(){ $('manualbox').classList.remove('hide'); picked = null; render([]); }
+
+  function discover(){ $('spin').style.display='inline-block'; $('found').innerHTML='<div class="hint">Looking for printers…</div>'; send({command:'fusion_ff_discover'}); }
+  var last = [];
+  function render(list){
+    if (!list.length) { $('found').innerHTML = '<div class="hint">No printer found yet. Check it\'s switched on and on the same network, then search again, or type the address.</div>'; return; }
+    $('found').innerHTML = list.map(function(p, i){
+      return '<div class="dev'+(picked===i?' sel':'')+'" onclick="pick('+i+')"><div><div class="n">'+esc(p.name || 'Flashforge printer')+'</div><div class="d">'+esc(p.ip)+(p.serial ? '  •  '+esc(p.serial) : '')+'</div></div></div>';
+    }).join('');
   }
+  window.pick = function(i){ picked = i; $('manualbox').classList.add('hide'); render(last); $('code').focus(); };
+  window.fusionFound = function(list){
+    $('spin').style.display='none'; last = list || [];
+    if (last.length === 1) picked = 0;
+    render(last);
+  };
+  function connect(){
+    var ip, serial, code = $('code').value.trim();
+    if (picked !== null && last[picked]) { ip = last[picked].ip; serial = last[picked].serial; }
+    else { ip = $('ip').value.trim(); serial = $('serial').value.trim(); }
+    if (!ip) return show('msg','err','Pick your printer above, or type its IP address.');
+    if (!serial) { $('manualbox').classList.remove('hide'); $('ip').value = ip; return show('msg','err','The printer didn\'t send its serial number. Type it in (Settings → About on the printer).'); }
+    if (!code) return show('msg','err','Type the check code from the printer\'s screen.');
+    $('go').disabled = true; $('spin2').style.display='inline-block'; show('msg','ok','Connecting…');
+    send({command:'fusion_connect', kind:'ff', ip:ip, serial:serial, code:code});
+  }
+  function connectKl(){
+    var ip = $('klip').value.trim();
+    if (!ip) return show('klmsg','err','Type the printer\'s IP address.');
+    $('spin3').style.display='inline-block'; show('klmsg','ok','Connecting…');
+    send({command:'fusion_connect', kind:'kl', ip:ip});
+  }
+  window.fusionConnectFailed = function(msg){
+    $('go').disabled = false; $('spin2').style.display='none'; $('spin3').style.display='none';
+    show(type === 'klipper' ? 'klmsg' : 'msg', 'err', msg || 'Could not connect.');
+  };
+  window.fusionConnected = function(){ show(type === 'klipper' ? 'klmsg' : 'msg', 'ok', 'Connected! Opening the printer…'); };
+
+  if (type === 'klipper') $('kl').classList.remove('hide');
+  else { $('ff').classList.remove('hide'); if (q.get('auto') !== '0') setTimeout(discover, 400); else $('found').innerHTML = '<div class="hint">Click Search to look for your printer.</div>'; }
 </script>
 </body>
 </html>

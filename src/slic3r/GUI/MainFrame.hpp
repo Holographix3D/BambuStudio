@@ -48,6 +48,9 @@ namespace Slic3r {
 
 namespace GUI
 {
+class FusionModelsPanel;
+class FusionSettingsPanel;
+
 
 class Tab;
 class PrintHostQueueDialog;
@@ -399,6 +402,8 @@ public:
     // Solar3D Fusion: pick the Device page (live AD5X page, printer web page, or the setup page)
     void        fusion_show_device_page(bool force = false);
     std::string m_fusion_device_key;
+    FusionModelsPanel   *m_fusion_models{nullptr};
+    FusionSettingsPanel *m_fusion_settings{nullptr};
     bool        is_printer_view() const;
     void        refresh_plugin_tips();
     void RunScript(wxString js);

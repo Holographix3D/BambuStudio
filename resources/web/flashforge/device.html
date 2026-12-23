@@ -1,0 +1,191 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Device</title>
+<style>
+  :root { --bg:#f2f3f5; --card:#ffffff; --text:#262e30; --muted:#6b6b6b; --line:#e4e6ea; --accent:#00ae42; --accent2:#e8f7ee; --warn:#ff6f00; --err:#e14747; --track:#e6e9ec; }
+  body.dark { --bg:#2d2d31; --card:#36363b; --text:#efeff0; --muted:#a6a9aa; --line:#47474d; --accent2:#24402e; --track:#4a4a50; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; }
+  body { font-family:"HarmonyOS Sans SC","Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); font-size:13px; }
+  .top { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); }
+  .top .name { font-size:16px; font-weight:600; }
+  .top .meta { color:var(--muted); font-size:12px; }
+  .pill { padding:3px 10px; border-radius:11px; font-size:12px; font-weight:600; background:var(--accent2); color:var(--accent); }
+  .pill.warn { background:#fff1e3; color:var(--warn); } .pill.err { background:#fdeaea; color:var(--err); } .pill.idle { background:var(--track); color:var(--muted); }
+  .spacer { flex:1; }
+  .lnk { color:var(--accent); cursor:pointer; font-size:12px; border:1px solid var(--accent); border-radius:12px; padding:3px 10px; background:none; }
+  .main { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:12px; padding:12px 16px; height:calc(100% - 52px); }
+  .left { display:flex; flex-direction:column; gap:12px; min-height:0; }
+  .card { background:var(--card); border-radius:8px; border:1px solid var(--line); }
+  .cam { position:relative; flex:1; min-height:220px; overflow:hidden; display:flex; align-items:center; justify-content:center; background:#1b1b1d; }
+  .cam img { width:100%; height:100%; object-fit:contain; }
+  .cam .none { color:#9a9a9a; position:absolute; text-align:center; }
+  .job { padding:14px 16px; display:flex; gap:16px; align-items:center; }
+  .thumb { width:72px; height:72px; border-radius:6px; background:var(--track); flex:none; object-fit:cover; }
+  .jobinfo { flex:1; min-width:0; }
+  .file { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar { height:6px; border-radius:3px; background:var(--track); margin:9px 0 7px; overflow:hidden; }
+  .bar > div { height:100%; background:var(--accent); width:0; transition:width .4s; }
+  .row { display:flex; gap:16px; color:var(--muted); font-size:12px; flex-wrap:wrap; }
+  .row b { color:var(--text); font-weight:600; }
+  .btns { display:flex; gap:8px; }
+  .btn { border:none; border-radius:16px; padding:8px 16px; font-weight:600; cursor:pointer; font-size:13px; background:var(--track); color:var(--text); }
+  .btn.primary { background:var(--accent); color:#fff; } .btn.stop { background:#fdeaea; color:var(--err); }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .right { display:flex; flex-direction:column; gap:12px; overflow:auto; }
+  .sec { padding:12px 14px; }
+  .sec h3 { margin:0 0 10px; font-size:13px; font-weight:600; }
+  .temps { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .t { background:var(--bg); border-radius:6px; padding:9px 10px; }
+  .t .l { color:var(--muted); font-size:11px; } .t .v { font-size:18px; font-weight:600; margin-top:2px; } .t .g { color:var(--muted); font-size:11px; }
+  .slots { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .slot { text-align:center; }
+  .spool { width:44px; height:44px; border-radius:50%; margin:0 auto 5px; border:3px solid var(--line); position:relative; }
+  .spool::after { content:""; position:absolute; inset:13px; border-radius:50%; background:var(--card); }
+  .slot.active .spool { border-color:var(--accent); }
+  .slot .n { font-size:11px; color:var(--muted); } .slot .m { font-size:12px; font-weight:600; }
+  .toggle { display:flex; justify-content:space-between; align-items:center; padding:6px 0; }
+  .sw { width:38px; height:22px; border-radius:11px; background:var(--track); position:relative; cursor:pointer; border:none; }
+  .sw::after { content:""; position:absolute; width:18px; height:18px; border-radius:50%; background:#fff; top:2px; left:2px; transition:left .2s; }
+  .sw.on { background:var(--accent); } .sw.on::after { left:18px; }
+  .err { display:none; margin:12px 16px 0; padding:10px 14px; border-radius:8px; background:#fdeaea; color:var(--err); }
+  .hide { display:none !important; }
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <div class="name" id="name">Printer</div>
+    <div class="meta" id="meta"></div>
+  </div>
+  <span class="pill idle" id="state">Connecting…</span>
+  <div class="spacer"></div>
+  <button class="lnk hide" id="webui" onclick="send({command:'fusion_open_webui'})">Printer's own page</button>
+  <button class="lnk" onclick="send({command:'fusion_open_connection'})">Connection settings</button>
+</div>
+<div class="err" id="err"></div>
+<div class="main">
+  <div class="left">
+    <div class="card cam"><img id="cam" alt=""><div class="none" id="camnone">No camera picture yet</div></div>
+    <div class="card job">
+      <img class="thumb" id="thumb" alt="">
+      <div class="jobinfo">
+        <div class="file" id="file">Nothing printing</div>
+        <div class="bar"><div id="bar"></div></div>
+        <div class="row"><span><b id="pct">0%</b></span><span>Left <b id="left">--</b></span><span>Layer <b id="layer">--</b></span><span id="speedw">Speed <b id="speed">--</b></span></div>
+      </div>
+      <div class="btns">
+        <button class="btn" id="pause" onclick="ctrl(paused ? 'resume' : 'pause')" disabled>Pause</button>
+        <button class="btn stop" id="stop" onclick="if(confirmStop()) ctrl('cancel')" disabled>Stop</button>
+      </div>
+    </div>
+  </div>
+  <div class="right">
+    <div class="card sec">
+      <h3>Temperature</h3>
+      <div class="temps" id="temps"></div>
+    </div>
+    <div class="card sec" id="slotsec">
+      <h3 id="slottitle">Filament</h3>
+      <div class="slots" id="slots"></div>
+    </div>
+    <div class="card sec" id="ctrlsec">
+      <h3>Controls</h3>
+      <div class="toggle"><span>Light</span><button class="sw" id="light" onclick="ctrl(lightOn ? 'light_off' : 'light_on')"></button></div>
+      <div class="toggle hide" id="clearrow"><span>Print finished: plate cleared?</span><button class="btn" onclick="ctrl('clear_plate')">Plate is clear</button></div>
+    </div>
+  </div>
+</div>
+<script>
+var q = new URLSearchParams(location.search), kind = q.get('kind') || 'ff', ip = q.get('ip') || '', paused = false, lightOn = false, camSet = false;
+if (q.get('dark') === '1') document.body.classList.add('dark');
+function $(id){ return document.getElementById(id); }
+function send(o){ var m = JSON.stringify(o); try { window.wx.postMessage(m); } catch(e){ try { window.webkit.messageHandlers.wx.postMessage(m); } catch(e2){} } }
+function ctrl(a){ send({command:'fusion_ctrl', action:a}); }
+function confirmStop(){ return window.confirm ? confirm('Stop this print?') : true; }
+window.fusionCtrlDone = function(ok, msg){ if (!ok && msg) showErr(msg); };
+function pick(o, keys, d){ for (var i=0;i<keys.length;i++){ var v=o?o[keys[i]]:undefined; if (v!==undefined && v!==null && v!=='') return v; } return d; }
+function temp(v){ return (v===undefined||v===null||isNaN(+v)) ? '--' : Math.round(+v) + '°'; }
+function dur(s){ if (s===null||s===undefined||isNaN(+s)) return '--'; s=Math.max(0,Math.round(+s)); var h=Math.floor(s/3600), m=Math.floor(s%3600/60); return h? h+'h '+m+'m' : m+'m'; }
+function showErr(m){ var e=$('err'); e.textContent=m; e.style.display='block'; }
+function hideErr(){ $('err').style.display='none'; }
+function setState(text, cls){ var s=$('state'); s.textContent=text; s.className='pill '+(cls||''); }
+function setCam(url){ if (camSet || !url) return; camSet = true; var img=$('cam'); img.onload=function(){ $('camnone').style.display='none'; }; img.onerror=function(){ $('camnone').textContent='No camera found'; }; img.src=url; }
+function tempCard(label, cur, target){ return '<div class="t"><div class="l">'+label+'</div><div class="v">'+temp(cur)+'</div><div class="g">'+(target? 'target '+temp(target) : '&nbsp;')+'</div></div>'; }
+function setJob(file, pct, left, layer, speed, active, isPaused){
+  $('file').textContent = file || (active ? '' : 'Nothing printing');
+  pct = Math.max(0, Math.min(100, pct||0)); $('bar').style.width = pct+'%'; $('pct').textContent = Math.round(pct)+'%';
+  $('left').textContent = left; $('layer').textContent = layer; $('speed').textContent = speed || '--';
+  paused = !!isPaused; $('pause').textContent = paused ? 'Resume' : 'Pause'; $('pause').className = 'btn' + (paused ? ' primary' : '');
+  $('pause').disabled = !active; $('stop').disabled = !active;
+}
+window.fusionError = function(msg){ showErr(msg); setState('Offline','err'); };
+
+window.fusionUpdate = function(k, reply){
+  hideErr();
+  if (k === 'ff') return ff(reply && reply.detail ? reply.detail : reply);
+  return kl(reply && reply.result ? reply.result.status : {});
+};
+
+function ff(d){
+  $('name').textContent = pick(d, ['name'], q.get('name') || 'Flashforge printer');
+  $('meta').textContent = [ip, pick(d,['model'],''), pick(d,['firmwareVersion'],'')].filter(Boolean).join('  •  ');
+  setCam(pick(d, ['cameraStreamUrl'], ip ? 'http://' + ip + ':8080/?action=stream' : ''));
+  if (pick(d,['printFileThumbUrl'],'')) $('thumb').src = d.printFileThumbUrl;
+  var st = String(pick(d, ['status'], 'unknown')).toLowerCase();
+  var names = { ready:'Idle', printing:'Printing', paused:'Paused', pausing:'Pausing', completed:'Finished', busy:'Busy', error:'Error', heating:'Heating', calibrate_doing:'Calibrating', cancel:'Stopped' };
+  setState(names[st] || st, st==='error' ? 'err' : (st==='paused'||st==='pausing') ? 'warn' : (st==='ready'||st==='completed') ? 'idle' : '');
+  var active = st==='printing' || st==='paused' || st==='pausing' || st==='heating';
+  var p = +pick(d, ['printProgress'], 0); if (p <= 1) p = p*100;
+  var L = pick(d, ['printLayer'], null), TL = pick(d, ['targetPrintLayer'], null);
+  var sp = pick(d, ['currentPrintSpeed'], null);
+  setJob(pick(d, ['printFileName'], ''), p, dur(pick(d, ['estimatedTime'], null)), L!==null ? (TL ? L+' / '+TL : L) : '--', sp!==null ? sp+' mm/s' : '', active, st==='paused');
+  $('temps').innerHTML = tempCard('Nozzle', pick(d,['rightTemp'],null), pick(d,['rightTargetTemp'],null)) +
+                         tempCard('Bed', pick(d,['platTemp'],null), pick(d,['platTargetTemp'],null)) +
+                         (pick(d,['chamberTemp'],null)!==null ? tempCard('Chamber', d.chamberTemp, pick(d,['chamberTargetTemp'],null)) : '');
+  lightOn = String(pick(d,['lightStatus'],'close')).toLowerCase()==='open'; $('light').className = 'sw' + (lightOn ? ' on' : '');
+  $('clearrow').classList.toggle('hide', st!=='completed');
+  var ms = d.matlStationInfo, slots = ms && ms.slotInfos ? ms.slotInfos : [];
+  $('slottitle').textContent = d.hasMatlStation ? 'IFS (material station)' : 'Filament';
+  if (slots.length) {
+    var cur = pick(ms, ['currentSlot','currentLoadSlot'], -1);
+    $('slots').innerHTML = slots.map(function(s){
+      var col = s.hasFilament ? (s.materialColor || '#cccccc') : 'transparent';
+      return '<div class="slot'+(s.slotId==cur?' active':'')+'"><div class="spool" style="background:'+col+'"></div><div class="n">Slot '+s.slotId+'</div><div class="m">'+(s.hasFilament ? (s.materialName||'') : 'Empty')+'</div></div>';
+    }).join('');
+  } else {
+    $('slots').innerHTML = '<div class="slot"><div class="spool" style="background:#ccc"></div><div class="m">'+pick(d,['rightFilamentType'],'')+'</div></div>';
+  }
+}
+
+function kl(s){
+  $('webui').classList.remove('hide');
+  $('ctrlsec').classList.add('hide');
+  $('name').textContent = q.get('name') || 'Klipper printer';
+  $('meta').textContent = ip;
+  setCam(ip ? 'http://' + ip + '/webcam/?action=stream' : '');
+  var ps = s.print_stats || {}, st = String(ps.state || (s.webhooks && s.webhooks.state) || 'unknown').toLowerCase();
+  var names = { standby:'Idle', ready:'Idle', printing:'Printing', paused:'Paused', complete:'Finished', cancelled:'Stopped', error:'Error', shutdown:'Error', startup:'Starting' };
+  setState(names[st] || st, (st==='error'||st==='shutdown') ? 'err' : st==='paused' ? 'warn' : (st==='standby'||st==='complete'||st==='ready') ? 'idle' : '');
+  var active = st==='printing' || st==='paused';
+  var prog = (s.display_status && s.display_status.progress) || (s.virtual_sdcard && s.virtual_sdcard.progress) || 0;
+  var left = '--';
+  if (prog > 0.01 && ps.print_duration) left = dur(ps.print_duration / prog - ps.print_duration);
+  var info = ps.info || {};
+  var layer = info.current_layer != null ? (info.total_layer ? info.current_layer + ' / ' + info.total_layer : info.current_layer) : '--';
+  setJob(ps.filename || '', prog*100, left, layer, '', active, st==='paused');
+  var t = '';
+  ['extruder','extruder1','extruder2','extruder3'].forEach(function(n, i){ if (s[n]) t += tempCard(s.extruder1 ? 'Toolhead '+(i+1) : 'Nozzle', s[n].temperature, s[n].target); });
+  if (s.heater_bed) t += tempCard('Bed', s.heater_bed.temperature, s.heater_bed.target);
+  $('temps').innerHTML = t;
+  var heads = ['extruder','extruder1','extruder2','extruder3'].filter(function(n){ return s[n]; });
+  $('slottitle').textContent = heads.length > 1 ? 'Toolheads' : 'Filament';
+  var curHead = s.toolhead && s.toolhead.extruder;
+  $('slots').innerHTML = heads.map(function(n, i){ return '<div class="slot'+(n===curHead?' active':'')+'"><div class="spool" style="background:#ccc"></div><div class="n">T'+i+'</div><div class="m">'+(n===curHead?'In use':'')+'</div></div>'; }).join('');
+}
+</script>
+</body>
+</html>

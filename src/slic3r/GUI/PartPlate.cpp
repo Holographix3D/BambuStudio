@@ -1170,15 +1170,26 @@ void PartPlate::on_render_for_picking() {
     }
     shader->set_uniform("projection_matrix", proj_mat);
 
-    std::vector<GLModel *> gl_models = {&m_partplate_list->m_triangles, &m_partplate_list->m_del_icon, &m_partplate_list->m_orient_icon, &m_partplate_list->m_arrange_icon,
+    GLModel *body = (m_fusion_geo && m_fusion_geo->triangles.is_initialized()) ? &m_fusion_geo->triangles : &m_partplate_list->m_triangles;
+    std::vector<GLModel *> gl_models = {body, &m_partplate_list->m_del_icon, &m_partplate_list->m_orient_icon, &m_partplate_list->m_arrange_icon,
                                         &m_partplate_list->m_lock_icon, &m_partplate_list->m_plate_settings_icon,
                                         &m_partplate_list->m_plate_filament_map_icon,//some case not show
                                         &m_plate_name_edit_icon};
+    // Solar3D Fusion: same offsets as when drawn
+    Vec2d d_icons, d_name, d_number;
+    fusion_ui_offsets(d_icons, d_name, d_number);
+    const Geometry::Transformation pick_base = cur_model_mat;
     for (size_t i = 0; i < gl_models.size(); i++) {
         if (!gl_models[i]->get_visible()) {
             continue;
         }
-        if (!camera.getFrustum().intersects(gl_models[i]->get_bounding_box().transformed(cur_model_mat.get_matrix()))) {
+        Geometry::Transformation item_mat = pick_base;
+        if (i > 0) {
+            const Vec2d &d = (i == gl_models.size() - 1) ? d_name : d_icons;
+            item_mat.set_offset(item_mat.get_offset() + Vec3d(d.x(), d.y(), 0));
+        }
+        shader->set_uniform("view_model_matrix", view_mat * item_mat.get_matrix());
+        if (!camera.getFrustum().intersects(gl_models[i]->get_bounding_box().transformed(item_mat.get_matrix()))) {
             continue;
         }
         int hover_id                  =  i;
@@ -3845,17 +3856,34 @@ void PartPlate::render(bool bottom, bool only_body, bool force_background_color,
          }
          {
              shader->set_uniform("transparent_background", bottom);
+             // Solar3D Fusion: a plate with its own (bigger/smaller) printer moves its buttons, name and number with its own edges
+             Vec2d d_icons, d_name, d_number;
+             fusion_ui_offsets(d_icons, d_name, d_number);
+             const Geometry::Transformation base_mat = m_partplate_list->m_plate_trans[m_plate_index];
+             auto use_offset = [&](const Vec2d &d, double extra_x) {
+                 Geometry::Transformation t = base_mat;
+                 t.set_offset(t.get_offset() + Vec3d(d.x() + extra_x, d.y(), 0));
+                 shader->set_uniform("view_model_matrix", view_mat * t.get_matrix());
+             };
              if (m_partplate_list->get_curr_plate_index() != m_plate_index) {
+                 use_offset(d_name, 0);
                  render_plate_name_icon_and_texture(only_body, hover_id);
-                 cur_model_mat.set_offset(cur_model_mat.get_offset() + Vec3d(get_right_icon_offset_bed(1),0,0));
-                 shader->set_uniform("view_model_matrix", view_mat * cur_model_mat.get_matrix());
+                 const double extra = get_right_icon_offset_bed(1);
+                 use_offset(d_icons, extra);
                  render_icons(bottom, only_body, hover_id,false);
                  if (!force_background_color) {
+                     use_offset(d_number, extra);
                      render_numbers(bottom);
                  }
              } else {
-                 render_icons(bottom, only_body, hover_id);
+                 use_offset(d_icons, 0);
+                 render_icons(bottom, only_body, hover_id, false);
+                 use_offset(d_name, 0);
+                 render_plate_name_icon_and_texture(only_body, hover_id);
+                 if (hover_id == PLATE_NAME_ID && !only_body)
+                     show_tooltip(_u8L("Edit current plate name"));
                  if (!force_background_color) {
+                     use_offset(d_number, 0);
                      render_numbers(bottom);
                  }
              }
@@ -8423,6 +8451,17 @@ void PartPlateList::on_filament_deleted(int filament_count, int filament_id)
 
 
 // ---------------- Solar3D Fusion: a printer per plate ----------------
+void PartPlate::fusion_ui_offsets(Vec2d &icons, Vec2d &name, Vec2d &number) const
+{
+    icons = name = number = Vec2d::Zero();
+    if (!m_fusion_geo || m_partplate_list == nullptr || m_raw_shape.size() < 3 || m_partplate_list->m_shape.size() < 3)
+        return;
+    BoundingBoxf own(m_raw_shape), list(m_partplate_list->m_shape);
+    icons  = Vec2d(own.max.x() - list.max.x(), own.max.y() - list.max.y()); // right edge, top
+    name   = Vec2d(own.min.x() - list.min.x(), own.max.y() - list.max.y()); // left edge, top
+    number = Vec2d(own.max.x() - list.max.x(), own.min.y() - list.min.y()); // right edge, bottom
+}
+
 std::string PartPlate::fusion_printer_name() const
 {
     const ConfigOption *opt = m_config.option("plate_printer");
@@ -8462,13 +8501,15 @@ bool PartPlateList::fusion_plate_shape(PartPlate *plate, Pointfs &shape, Pointfs
     const auto *area = preset->config.option<ConfigOptionPoints>("printable_area");
     if (area == nullptr || area->values.size() < 3)
         return false;
-    if (!for_size && area->values == m_shape)
-        return false; // same bed size, nothing to draw differently
-    shape = area->values;
-    exclude.clear();
+    Pointfs own_exclude;
     if (const auto *ex = preset->config.option<ConfigOptionPoints>("bed_exclude_area"))
         if (ex->values.size() >= 3)
-            exclude = ex->values;
+            own_exclude = ex->values;
+    Pointfs list_exclude = m_exclude_areas.size() >= 3 ? m_exclude_areas : Pointfs();
+    if (!for_size && area->values == m_shape && own_exclude == list_exclude)
+        return false; // same bed and same no-print corner: nothing to draw differently
+    shape   = area->values;
+    exclude = own_exclude;
     return true;
 }
 
@@ -8551,7 +8592,7 @@ void PartPlateList::fusion_render_custom_plates(bool bottom, bool force_backgrou
     wxGetApp().unbind_shader();
 }
 
-void PartPlateList::fusion_refresh_layout(bool move_instances)
+bool PartPlateList::fusion_refresh_layout(bool move_instances)
 {
     const std::lock_guard<std::mutex> local_lock(m_plates_mutex);
     int width = m_fusion_base_width > 0 ? m_fusion_base_width : m_plate_width;
@@ -8587,7 +8628,14 @@ void PartPlateList::fusion_refresh_layout(bool move_instances)
         }
         Vec3d origin2 = compute_origin_for_unprintable();
         unprintable_plate.set_pos_and_size(origin2, m_plate_width, m_plate_depth, m_plate_height, move_instances, false);
+        return true;
     }
+    return false;
+}
+
+void PartPlateList::fusion_rebuild_shapes()
+{
+    set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
 }
 
 }//end namespace GUI

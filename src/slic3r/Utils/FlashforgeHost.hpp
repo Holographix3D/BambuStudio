@@ -7,6 +7,8 @@
 // (both shown on the printer: Settings > Network / About).
 
 #include <string>
+#include <vector>
+#include <boost/filesystem/path.hpp>
 #include <wx/string.h>
 #include "PrintHost.hpp"
 
@@ -36,6 +38,14 @@ public:
     static std::string detail_body(const std::string &serial, const std::string &check_code);
     // true if the reply is {"code":0,...}; otherwise msg gets the printer's message
     static bool reply_ok(const std::string &body, wxString &msg);
+    // printers found on the local network (empty UDP probe)
+    struct Found { std::string ip, name, serial; };
+    static std::vector<Found> discover(int wait_ms = 2500);
+    // /control command, e.g. jobCtl_cmd {"jobID":"","action":"pause"} or lightControl_cmd {"status":"open"}
+    static bool control(const std::string &host, const std::string &serial, const std::string &check_code,
+                        const std::string &cmd, const std::string &args_json, wxString &msg);
+    // IFS colour mapping for a G-code file (tool N -> slot N+1); tool_count 0 = single colour
+    static std::string ifs_mapping_json(const boost::filesystem::path &gcode, int &tool_count);
 
 private:
     std::string m_host;

@@ -13,6 +13,13 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "Http.hpp"
 
+#include <boost/asio.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <chrono>
+#include <thread>
+#include <set>
+#include <regex>
+
 namespace pt = boost::property_tree;
 namespace fs = boost::filesystem;
 
@@ -107,6 +114,140 @@ wxString FlashforgeHost::get_test_failed_msg(wxString &msg) const
     return _L("Could not connect to the Flashforge printer") + ": " + msg;
 }
 
+static std::string base64_encode(const std::string &in)
+{
+    static const char *tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    int val = 0, valb = -6;
+    for (unsigned char c : in) {
+        val = (val << 8) + c;
+        valb += 8;
+        while (valb >= 0) { out.push_back(tbl[(val >> valb) & 0x3F]); valb -= 6; }
+    }
+    if (valb > -6) out.push_back(tbl[((val << 8) >> (valb + 8)) & 0x3F]);
+    while (out.size() % 4) out.push_back('=');
+    return out;
+}
+
+// Which tools (T0..T3) the G-code uses, with each filament's colour and type from the G-code's settings block.
+// Used to send a multi-colour print through the IFS: tool N -> IFS slot N+1.
+std::string FlashforgeHost::ifs_mapping_json(const boost::filesystem::path &gcode, int &tool_count)
+{
+    tool_count = 0;
+    std::set<int> used;
+    std::vector<std::string> colours, types;
+    boost::nowide::ifstream f(gcode.string(), std::ios::binary);
+    if (!f)
+        return "[]";
+    std::string line;
+    static const std::regex tool_re("^T([0-9]+)\\b");
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.size() >= 2 && line[0] == 'T' && isdigit((unsigned char) line[1])) {
+            std::smatch m;
+            if (std::regex_search(line, m, tool_re)) used.insert(std::stoi(m[1]));
+        } else if (boost::starts_with(line, "; filament_colour = ")) {
+            boost::split(colours, line.substr(20), boost::is_any_of(";"));
+        } else if (boost::starts_with(line, "; filament_type = ")) {
+            boost::split(types, line.substr(18), boost::is_any_of(";"));
+        }
+    }
+    used.erase(-1);
+    if (used.size() <= 1)
+        return "[]"; // one colour: no IFS mapping needed
+    std::string json = "[";
+    for (int t : used) {
+        if (t < 0 || t > 3) continue;
+        std::string col = t < (int) colours.size() ? boost::trim_copy(colours[t]) : "#FFFFFF";
+        if (col.size() > 7) col = col.substr(0, 7); // drop alpha
+        if (col.empty() || col[0] != '#') col = "#FFFFFF";
+        std::string type = t < (int) types.size() ? boost::trim_copy(types[t]) : "PLA";
+        if (type.empty()) type = "PLA";
+        if (json.size() > 1) json += ",";
+        json += "{\"toolId\":" + std::to_string(t) + ",\"slotId\":" + std::to_string(t + 1) + ",\"materialName\":\"" + json_escape(type) +
+                "\",\"toolMaterialColor\":\"" + col + "\",\"slotMaterialColor\":\"" + col + "\"}";
+        ++tool_count;
+    }
+    json += "]";
+    if (tool_count <= 1) { tool_count = 0; return "[]"; }
+    return json;
+}
+
+// Flashforge printers answer an empty UDP packet (multicast 225.0.0.9:8899/19000, broadcast :48899)
+// with their name, serial number and ports.
+std::vector<FlashforgeHost::Found> FlashforgeHost::discover(int wait_ms)
+{
+    std::vector<Found> found;
+    try {
+        namespace ip = boost::asio::ip;
+        boost::asio::io_context io;
+        ip::udp::socket sock(io);
+        sock.open(ip::udp::v4());
+        sock.set_option(boost::asio::socket_base::broadcast(true));
+        sock.set_option(boost::asio::socket_base::reuse_address(true));
+        sock.bind(ip::udp::endpoint(ip::address_v4::any(), 0));
+        sock.non_blocking(true);
+        boost::system::error_code ec;
+        const char empty = 0;
+        auto send = [&](const char *addr, unsigned short port) {
+            sock.send_to(boost::asio::buffer(&empty, 0), ip::udp::endpoint(ip::make_address(addr, ec), port), 0, ec);
+        };
+        for (int round = 0; round < 2; ++round) {
+            send("225.0.0.9", 8899);
+            send("225.0.0.9", 19000);
+            send("255.255.255.255", 48899);
+            send("255.255.255.255", 8899);
+            send("255.255.255.255", 19000);
+        }
+        std::set<std::string> seen;
+        auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
+        char buf[2048];
+        while (std::chrono::steady_clock::now() < until) {
+            ip::udp::endpoint from;
+            size_t n = sock.receive_from(boost::asio::buffer(buf, sizeof(buf)), from, 0, ec);
+            if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again || n == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                continue;
+            }
+            if (ec) { std::this_thread::sleep_for(std::chrono::milliseconds(40)); continue; }
+            if (n < 140) continue;
+            Found f;
+            f.ip = from.address().to_string();
+            if (seen.count(f.ip)) continue;
+            auto str_at = [&](size_t off, size_t len) {
+                std::string s(buf + off, std::min(len, n - off));
+                size_t z = s.find('\0');
+                if (z != std::string::npos) s.resize(z);
+                return s;
+            };
+            f.name = str_at(0, n >= 276 ? 0x84 : 0x80);
+            if (n >= 276)
+                f.serial = str_at(0x92, 128);
+            seen.insert(f.ip);
+            found.push_back(f);
+        }
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(warning) << "Flashforge discovery failed: " << e.what();
+    }
+    return found;
+}
+
+bool FlashforgeHost::control(const std::string &host, const std::string &serial, const std::string &check_code,
+                             const std::string &cmd, const std::string &args_json, wxString &msg)
+{
+    bool ok = false;
+    std::string body = "{\"serialNumber\":\"" + json_escape(serial) + "\",\"checkCode\":\"" + json_escape(check_code) +
+                       "\",\"payload\":{\"cmd\":\"" + json_escape(cmd) + "\",\"args\":" + args_json + "}}";
+    auto http = Http::post((boost::format("http://%1%:8898/control") % ip_of(host)).str());
+    http.header("Content-Type", "application/json")
+        .set_post_body(body)
+        .timeout_connect(5)
+        .on_complete([&](std::string reply, unsigned) { ok = reply_ok(reply, msg); })
+        .on_error([&](std::string reply, std::string error, unsigned status) { ok = false; msg = wxString::FromUTF8(error.c_str()); })
+        .perform_sync();
+    return ok;
+}
+
 bool FlashforgeHost::upload(PrintHostUpload upload_data, ProgressFn progress_fn, ErrorFn error_fn) const
 {
     wxString test_msg;
@@ -126,6 +267,11 @@ bool FlashforgeHost::upload(PrintHostUpload upload_data, ProgressFn progress_fn,
     const bool start = upload_data.post_action == PrintHostPostUploadAction::StartPrint;
     BOOST_LOG_TRIVIAL(info) << boost::format("Flashforge: uploading %1% as %2% (print: %3%)") % upload_data.source_path % filename % start;
 
+    // multi-colour prints go through the IFS: tool N -> slot N+1
+    int tool_count = 0;
+    std::string mapping = ifs_mapping_json(upload_data.source_path, tool_count);
+    BOOST_LOG_TRIVIAL(info) << "Flashforge: IFS mapping " << mapping;
+
     bool res = true;
     auto http = Http::post((boost::format("http://%1%:8898/uploadGcode") % ip_of(m_host)).str());
     http.header("serialNumber", m_serial)
@@ -136,9 +282,9 @@ bool FlashforgeHost::upload(PrintHostUpload upload_data, ProgressFn progress_fn,
         .header("flowCalibration", "false")
         .header("firstLayerInspection", "false")
         .header("timeLapseVideo", "false")
-        .header("useMatlStation", "false")   // single colour for now; IFS colour mapping comes later
-        .header("gcodeToolCnt", "0")
-        .header("materialMappings", "W10=") // base64 of "[]"
+        .header("useMatlStation", tool_count > 1 ? "true" : "false")
+        .header("gcodeToolCnt", std::to_string(tool_count))
+        .header("materialMappings", base64_encode(mapping))
         .form_add_file("gcodeFile", upload_data.source_path.string(), filename)
         .on_complete([&](std::string body, unsigned status) {
             wxString msg;

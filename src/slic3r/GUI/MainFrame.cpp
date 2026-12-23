@@ -1,5 +1,6 @@
 #include "slic3r/Utils/FlashforgeHost.hpp"
 #include "MainFrame.hpp"
+#include "FusionPanels.hpp"
 #include "GLToolbar.hpp"
 #include <wx/panel.h>
 #include <wx/notebook.h>
@@ -1684,10 +1685,17 @@ void MainFrame::init_tabpanel()
                 if (key == m_fusion_device_key && evt.GetInt() != 1)
                     return;
                 m_fusion_device_key = key;
+                m_printer_view->set_device_name(cfg.has("printer_model") ? cfg.opt_string("printer_model") : "");
                 if (ht && ht->value == htFlashforge && !own_page && cfg.has("print_host") && !cfg.opt_string("print_host").empty()) {
                     m_printer_view->start_flashforge(FlashforgeHost::ip_of(cfg.opt_string("print_host")),
                                                      cfg.has("printhost_user") ? cfg.opt_string("printhost_user") : "",
                                                      cfg.has("printhost_apikey") ? cfg.opt_string("printhost_apikey") : "");
+                    return;
+                }
+                // Klipper printers (Snapmaker U1, ...) get the same Fusion device page; their own web page is one click away
+                if (ht && ht->value == htMoonraker && !own_page && cfg.has("print_host") && !cfg.opt_string("print_host").empty() &&
+                    wxGetApp().app_config->get("fusion_kl_webui") != "1") {
+                    m_printer_view->start_klipper(cfg.opt_string("print_host"));
                     return;
                 }
             }
@@ -1723,6 +1731,14 @@ void MainFrame::init_tabpanel()
         PERF_TRACE("startup.mainframe.filament_manager_page");
         m_web_device = new DeviceWebPage(m_tabpanel);
         m_tabpanel->AddPage(m_web_device, _L("Filament Manager"), std::string("tab_filament_active"), std::string("tab_filament_active"), false);
+    }
+
+    // Solar3D Fusion: model sites in one tab, and Fusion's own settings (interface colour, options)
+    {
+        m_fusion_models = new FusionModelsPanel(m_tabpanel);
+        m_tabpanel->AddPage(m_fusion_models, _L("Models"), std::string("tab_fusion_models"), std::string("tab_fusion_models"), false);
+        m_fusion_settings = new FusionSettingsPanel(m_tabpanel);
+        m_tabpanel->AddPage(m_fusion_settings, _L("Fusion"), std::string("tab_fusion_settings"), std::string("tab_fusion_settings"), false);
     }
 
     if (m_plater) {
@@ -5051,8 +5067,9 @@ void MainFrame::fusion_show_device_page(bool force)
         wxString name = from_u8(model.empty() ? preset.name : model);
         name.Replace("&", " and ");
         name.Replace("#", " ");
-        page = wxString::Format("file://%s/web/flashforge/setup.html?type=%s&name=%s", from_u8(resources_dir()),
-                                is_ff ? "flashforge" : "klipper", name);
+        page = wxString::Format("file://%s/web/flashforge/setup.html?type=%s&name=%s&dark=%d&auto=%d", from_u8(resources_dir()),
+                                is_ff ? "flashforge" : "klipper", name, GUI_App::dark_mode() ? 1 : 0,
+                                wxGetApp().app_config->get("fusion_auto_discover") == "0" ? 0 : 1);
         key  = std::string("setup|") + (is_ff ? "ff|" : "kl|") + model;
     } else {
         page = wxString::Format("file://%s/web/device/missing_connection.html", from_u8(resources_dir()));

@@ -77,6 +77,9 @@ public:
 
 public:
     static void SetDarkMode(bool dark);
+    // Solar3D Fusion: interface accent colour (replaces Bambu green); invalid / Bambu green = default
+    static void SetAccent(const wxColour &accent);
+    static wxColour AccentFor(wxColour const &color);
 
     static std::map<wxColour, wxColour> const & GetDarkMap();
     static wxColour darkModeColorFor(wxColour const &color);
