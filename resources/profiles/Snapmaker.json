@@ -1,6 +1,6 @@
 {
     "name": "Snapmaker",
-    "version": "02.00.00.02",
+    "version": "02.00.00.03",
     "force_update": "0",
     "description": "Snapmaker configurations (Solar3D Fusion: \\bU1\\b only)",
     "machine_model_list": [
@@ -291,6 +291,66 @@
     ],
     "filament_list": [
         {
+            "name": "fdm_filament_common",
+            "sub_path": "filament/fdm_filament_common.json"
+        },
+        {
+            "name": "fdm_filament_pet",
+            "sub_path": "filament/fdm_filament_pet.json"
+        },
+        {
+            "name": "Generic PETG @System",
+            "sub_path": "filament/library/Generic PETG @System.json"
+        },
+        {
+            "name": "Generic PETG HF @base",
+            "sub_path": "filament/library/Generic PETG HF @base.json"
+        },
+        {
+            "name": "Generic PETG HF @System",
+            "sub_path": "filament/library/Generic PETG HF @System.json"
+        },
+        {
+            "name": "Generic PETG-CF @base",
+            "sub_path": "filament/library/Generic PETG-CF @base.json"
+        },
+        {
+            "name": "Generic PETG-CF @System",
+            "sub_path": "filament/library/Generic PETG-CF @System.json"
+        },
+        {
+            "name": "fdm_filament_pla",
+            "sub_path": "filament/fdm_filament_pla.json"
+        },
+        {
+            "name": "Generic PLA @System",
+            "sub_path": "filament/library/Generic PLA @System.json"
+        },
+        {
+            "name": "Generic PLA High Speed @System",
+            "sub_path": "filament/library/Generic PLA High Speed @System.json"
+        },
+        {
+            "name": "fdm_filament_pla_silk",
+            "sub_path": "filament/library/fdm_filament_pla_silk.json"
+        },
+        {
+            "name": "Generic PLA Silk @System",
+            "sub_path": "filament/library/Generic PLA Silk @System.json"
+        },
+        {
+            "name": "Generic PLA-CF @System",
+            "sub_path": "filament/library/Generic PLA-CF @System.json"
+        },
+        {
+            "name": "fdm_filament_tpu",
+            "sub_path": "filament/fdm_filament_tpu.json"
+        },
+        {
+            "name": "Generic TPU @System",
+            "sub_path": "filament/library/Generic TPU @System.json"
+        },
+        {
             "name": "Snapmaker PLA Basic @U1 base",
             "sub_path": "filament/Snapmaker PLA Basic @U1 base.json"
         },
@@ -313,10 +373,6 @@
         {
             "name": "Snapmaker TPU 95A @U1 base",
             "sub_path": "filament/Snapmaker TPU 95A @U1 base.json"
-        },
-        {
-            "name": "fdm_filament_common",
-            "sub_path": "filament/fdm_filament_common.json"
         },
         {
             "name": "Snapmaker PLA Basic @U1",
@@ -391,24 +447,12 @@
             "sub_path": "filament/fdm_filament_pa.json"
         },
         {
-            "name": "fdm_filament_pet",
-            "sub_path": "filament/fdm_filament_pet.json"
-        },
-        {
             "name": "fdm_filament_petg",
             "sub_path": "filament/fdm_filament_petg.json"
         },
         {
-            "name": "fdm_filament_pla",
-            "sub_path": "filament/fdm_filament_pla.json"
-        },
-        {
             "name": "fdm_filament_pva",
             "sub_path": "filament/fdm_filament_pva.json"
-        },
-        {
-            "name": "fdm_filament_tpu",
-            "sub_path": "filament/fdm_filament_tpu.json"
         },
         {
             "name": "Fiberon PPS-GF20 @Snapmaker U1 base",
