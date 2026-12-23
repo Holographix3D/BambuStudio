@@ -138,7 +138,7 @@
 	"initial_layer_print_height": "0.25",
 	"detect_overhang_wall": "0",
 	"reduce_crossing_wall": "0",
-	"ensure_vertical_shell_thickness": "none",
+	"ensure_vertical_shell_thickness": "disabled",
 	"filename_format": "testBenchy_{print_time}.gcode",
 	"sparse_infill_density": "10%",
 	"sparse_infill_pattern": "alignedrectilinear",

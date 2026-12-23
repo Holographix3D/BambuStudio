@@ -206,6 +206,7 @@ ObjectList::ObjectList(wxWindow* parent) :
                 wxGetApp().plater()->select_sliced_plate(sel_node->GetPlateIdx());
             } else {
                 wxGetApp().plater()->select_plate(sel_node->GetPlateIdx());
+                wxGetApp().plater()->fusion_sync_printer_to_plate(); // Solar3D Fusion
             }
             wxGetApp().plater()->deselect_all();
         }

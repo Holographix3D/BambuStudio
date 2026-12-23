@@ -1532,10 +1532,8 @@ void MainFrame::init_tabpanel()
                 else {
                     ;
                 }
-                if (url.empty()) {
-                    wxString url = wxString::Format("file://%s/web/device/missing_connection.html", from_u8(resources_dir()));
-                    m_printer_view->load_url(url);
-                }
+                (void) url;
+                fusion_show_device_page();
             }
         }
     });
@@ -1681,6 +1679,11 @@ void MainFrame::init_tabpanel()
                 const DynamicPrintConfig &cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
                 const auto *ht = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
                 bool own_page = cfg.has("print_host_webui") && !cfg.opt_string("print_host_webui").empty();
+                std::string key = into_u8(url) + "|" + (cfg.has("printhost_user") ? cfg.opt_string("printhost_user") : "") + "|" +
+                                  (cfg.has("printhost_apikey") ? cfg.opt_string("printhost_apikey") : "") + "|" + std::to_string(ht ? int(ht->value) : -1);
+                if (key == m_fusion_device_key && evt.GetInt() != 1)
+                    return;
+                m_fusion_device_key = key;
                 if (ht && ht->value == htFlashforge && !own_page && cfg.has("print_host") && !cfg.opt_string("print_host").empty()) {
                     m_printer_view->start_flashforge(FlashforgeHost::ip_of(cfg.opt_string("print_host")),
                                                      cfg.has("printhost_user") ? cfg.opt_string("printhost_user") : "",
@@ -5007,6 +5010,60 @@ void MainFrame::load_printer_url()
 }
 
 bool MainFrame::is_printer_view() const { return m_tabpanel->GetSelection() == TabPosition::tpMonitor; }
+
+void MainFrame::fusion_show_device_page(bool force)
+{
+    if (m_printer_view == nullptr || wxGetApp().preset_bundle == nullptr)
+        return;
+    PresetBundle &bundle = *wxGetApp().preset_bundle;
+    Preset &preset = bundle.printers.get_edited_preset();
+    if (preset.is_bbl_vendor_preset(&bundle))
+        return;
+    const DynamicPrintConfig &cfg = preset.config;
+    wxString url;
+    if (cfg.has("print_host_webui") && !cfg.opt_string("print_host_webui").empty())
+        url = from_u8(cfg.opt_string("print_host_webui"));
+    else if (cfg.has("print_host") && !cfg.opt_string("print_host").empty())
+        url = from_u8(cfg.opt_string("print_host"));
+
+    if (!url.empty()) {
+        if (!url.Lower().starts_with("http"))
+            url = wxString::Format("http://%s", url);
+        auto *evt = new wxCommandEvent(EVT_LOAD_PRINTER_URL, this->GetId());
+        evt->SetString(url);
+        evt->SetInt(force ? 1 : 0);
+        wxQueueEvent(this, evt);
+        return;
+    }
+
+    // no address yet: AD5X / U1 / other Klipper printers get a setup page, others Bambu's help page
+    const auto *ht = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    std::string model = cfg.has("printer_model") ? cfg.opt_string("printer_model") : "";
+    std::string lower = model;
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+    const bool is_ff = (ht && ht->value == htFlashforge) || lower.find("flashforge") != std::string::npos || lower.find("ad5x") != std::string::npos ||
+                       lower.find("adventurer 5m") != std::string::npos;
+    const bool is_kl = !is_ff && ((ht && ht->value == htMoonraker) || lower.find("snapmaker u1") != std::string::npos ||
+                                  (cfg.has("gcode_flavor") && cfg.opt_serialize("gcode_flavor") == "klipper"));
+    wxString page;
+    std::string key;
+    if (is_ff || is_kl) {
+        wxString name = from_u8(model.empty() ? preset.name : model);
+        name.Replace("&", " and ");
+        name.Replace("#", " ");
+        page = wxString::Format("file://%s/web/flashforge/setup.html?type=%s&name=%s", from_u8(resources_dir()),
+                                is_ff ? "flashforge" : "klipper", name);
+        key  = std::string("setup|") + (is_ff ? "ff|" : "kl|") + model;
+    } else {
+        page = wxString::Format("file://%s/web/device/missing_connection.html", from_u8(resources_dir()));
+        key  = "missing";
+    }
+    if (!force && key == m_fusion_device_key)
+        return;
+    m_fusion_device_key = key;
+    m_printer_view->stop_flashforge();
+    m_printer_view->load_url(page);
+}
 
 
 void MainFrame::refresh_plugin_tips()

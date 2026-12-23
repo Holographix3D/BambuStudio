@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Connect your printer</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#1f2329; --muted:#6b7280; --accent:#00ae42; --line:#e5e7eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1e1f22; --card:#2b2d31; --text:#e8e8e8; --muted:#a0a4ab; --line:#3a3d43; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:720px; margin:48px auto; padding:0 24px; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  .sub { color:var(--muted); margin:0 0 24px; font-size:15px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px 24px; margin-bottom:16px; }
+  ol { margin:0; padding-left:20px; line-height:1.7; font-size:15px; }
+  li b { font-weight:600; }
+  .btn { display:inline-block; background:var(--accent); color:#fff; border:none; border-radius:22px; padding:11px 26px; font-size:15px; font-weight:600; cursor:pointer; }
+  .btn:hover { filter:brightness(1.08); }
+  .note { color:var(--muted); font-size:13px; margin-top:14px; }
+  .fields { display:grid; grid-template-columns:150px 1fr; gap:8px 14px; font-size:14px; margin-top:6px; }
+  .fields div:nth-child(odd) { color:var(--muted); }
+  code { background:rgba(127,127,127,.15); padding:1px 6px; border-radius:5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="title">Connect your printer</h1>
+  <p class="sub" id="sub">Fusion talks to the printer over your home network.</p>
+
+  <div class="card" id="ff" style="display:none">
+    <ol>
+      <li>On the printer's screen, open <b>Settings → Network</b> and note the <b>IP address</b>.</li>
+      <li>Turn on <b>LAN-only mode</b> there (the printer then shows a <b>check code</b>).</li>
+      <li>Find the <b>serial number</b> under Settings → About (or on the sticker on the back).</li>
+      <li>Click the button below and fill in:</li>
+    </ol>
+    <div class="fields" style="margin-left:20px">
+      <div>Host type</div><div>Flashforge (AD5X / 5M)</div>
+      <div>Host</div><div>the IP address, e.g. <code>192.168.1.50</code></div>
+      <div>User</div><div>the serial number</div>
+      <div>API Key</div><div>the check code</div>
+    </div>
+  </div>
+
+  <div class="card" id="kl" style="display:none">
+    <ol>
+      <li>Find the printer's <b>IP address</b> on its screen (network / Wi-Fi settings).</li>
+      <li>Click the button below and fill in:</li>
+    </ol>
+    <div class="fields" style="margin-left:20px">
+      <div>Host type</div><div>Klipper (Moonraker)</div>
+      <div>Host</div><div>the IP address, e.g. <code>192.168.1.60</code></div>
+      <div>API Key</div><div>leave empty unless you set one up</div>
+    </div>
+  </div>
+
+  <button class="btn" onclick="openConnection()">Set up connection</button>
+  <p class="note">Then click <b>Test</b> in that window and <b>OK</b>. This page switches to the live printer view by itself.</p>
+</div>
+<script>
+  var q = new URLSearchParams(location.search);
+  var type = q.get('type') || 'flashforge';
+  var name = q.get('name') || '';
+  if (name) document.getElementById('title').textContent = 'Connect your ' + name;
+  document.getElementById(type === 'klipper' ? 'kl' : 'ff').style.display = 'block';
+  function openConnection() {
+    var msg = JSON.stringify({ command: 'fusion_open_connection' });
+    try { window.wx.postMessage(msg); } catch (e) {
+      try { window.webkit.messageHandlers.wx.postMessage(msg); } catch (e2) {}
+    }
+  }
+</script>
+</body>
+</html>

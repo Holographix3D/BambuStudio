@@ -956,6 +956,7 @@ public:
     bool show_publish_dialog(bool show = true);
     //BBS: post process string object exception strings by warning types
     void post_process_string_object_exception(StringObjectException &err);
+    void fusion_sync_printer_to_plate(); // Solar3D Fusion: sidebar shows the selected plate's printer
     void update_objects_position_when_select_preset(const std::function<void()> &select_prest);
 
     bool check_ams_status(bool is_slice_all);

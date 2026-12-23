@@ -17,6 +17,7 @@
 #include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/FlashforgeHost.hpp"
+#include "PhysicalPrinterDialog.hpp"
 #include <thread>
 #include <wx/weakref.h>
 
@@ -67,6 +68,20 @@ PrinterWebView::PrinterWebView(wxWindow *parent, const wxString &view_name, WebV
 
     //Connect the idle events
     Bind(wxEVT_CLOSE_WINDOW, &PrinterWebView::OnClose, this);
+
+    // Solar3D Fusion: the setup page's "Set up connection" button
+    m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, [this](wxWebViewEvent &e) {
+        if (e.GetString().Contains("fusion_open_connection")) {
+            CallAfter([]() {
+                PhysicalPrinterDialog dlg(wxGetApp().mainframe);
+                dlg.ShowModal();
+                if (wxGetApp().mainframe)
+                    wxGetApp().mainframe->fusion_show_device_page(true);
+            });
+            return;
+        }
+        e.Skip();
+    });
 
     m_ff_busy = std::make_shared<std::atomic<bool>>(false);
     m_ff_timer.SetOwner(this);

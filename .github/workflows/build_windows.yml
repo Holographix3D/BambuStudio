@@ -8,6 +8,10 @@ on:
       - combined
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: write   # lets the build delete its own older saved builds
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

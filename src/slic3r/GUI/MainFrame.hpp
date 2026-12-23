@@ -396,6 +396,9 @@ public:
     void        load_url(wxString url);
     void        load_printer_url(wxString url);
     void        load_printer_url();
+    // Solar3D Fusion: pick the Device page (live AD5X page, printer web page, or the setup page)
+    void        fusion_show_device_page(bool force = false);
+    std::string m_fusion_device_key;
     bool        is_printer_view() const;
     void        refresh_plugin_tips();
     void RunScript(wxString js);

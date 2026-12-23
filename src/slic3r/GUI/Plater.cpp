@@ -4122,6 +4122,7 @@ Sidebar::Sidebar(Plater *parent)
             {
                 PhysicalPrinterDialog dlg(this->GetParent());
                 dlg.ShowModal();
+                if (wxGetApp().mainframe) wxGetApp().mainframe->fusion_show_device_page(true); // Solar3D Fusion
             });
 
         {
@@ -11027,6 +11028,15 @@ public:
 
     void on_action_add(SimpleEvent&);
     void on_action_add_plate(SimpleEvent&);
+    // Solar3D Fusion: a printer per plate
+    bool        m_fusion_force_bed{false};
+    bool        m_fusion_syncing{false};
+    std::string m_fusion_prev_cur;
+    bool        fusion_before_printer_switch(const std::string &old_name, const std::string &new_name);
+    void        fusion_after_printer_switch(bool multi, const std::string &new_name, bool aborted);
+    void        fusion_rebuild_plates();
+    void        fusion_sync_printer_to_plate();
+    std::string fusion_pick_printer_for_new_plate();
     void on_action_del_plate(SimpleEvent&);
     void on_action_split_objects(SimpleEvent&);
     void on_action_split_volumes(SimpleEvent&);
@@ -13839,6 +13849,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 q->select_view_3D("3D");
                 //select plate 0 as default
                 q->select_plate(0);
+                wxGetApp().CallAfter([this]() { fusion_sync_printer_to_plate(); });
             }
         }
         else {
@@ -13846,6 +13857,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             q->select_view_3D("3D");
             //select plate 0 as default
             q->select_plate(0);
+            wxGetApp().CallAfter([this]() { fusion_sync_printer_to_plate(); });
         }
     }
     else {
@@ -15554,7 +15566,7 @@ static const Preset* plate_printer_preset(PresetBundle* bundle, const PartPlate*
 {
     if (bundle == nullptr || plate == nullptr) return nullptr;
     const auto* opt = const_cast<PartPlate*>(plate)->config()->option<ConfigOptionString>("plate_printer");
-    if (opt == nullptr || opt->value.empty() || opt->value == bundle->printers.get_selected_preset_name()) return nullptr;
+    if (opt == nullptr || opt->value.empty() || opt->value == bundle->printers.get_edited_preset().name) return nullptr;
     return bundle->printers.find_preset(opt->value, false);
 }
 
@@ -17312,7 +17324,7 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
             const Preset *new_printer_preset = preset_bundle->printers.find_preset(preset_name, false);
             bool preset_switch_aborted = false;
 
-            update_objects_position_when_select_preset([this, combo, &preset_type, &preset_name, preset_bundle, new_printer_preset,
+            auto fusion_do_select = [this, combo, &preset_type, &preset_name, preset_bundle, new_printer_preset,
                                                         marker, &preset_switch_aborted]() {
                 wxWindowUpdateLocker noUpdates2(sidebar->filament_panel());
                 const MultiDiameterPresetMigrationResult migration_result =
@@ -17337,7 +17349,16 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
                 wxGetApp().get_tab(preset_type)->select_preset(preset_name);
                 // update plater with new config
                 q->on_config_change(preset_bundle->full_config());
-            }, &preset_switch_aborted);
+            };
+            // Solar3D Fusion: with several plates, the sidebar printer belongs to the selected plate.
+            // Parts stay where they are on their plate (no re-placing); other plates keep their printer.
+            const bool fusion_multi = fusion_before_printer_switch(old_preset_name, preset_name);
+            if (fusion_multi) {
+                fusion_do_select();
+                update();
+            } else
+                update_objects_position_when_select_preset(fusion_do_select, &preset_switch_aborted);
+            fusion_after_printer_switch(fusion_multi, preset_name, preset_switch_aborted);
 
             if (preset_switch_aborted)
                 return;
@@ -17982,7 +18003,26 @@ void Plater::priv::on_action_add(SimpleEvent&)
 void Plater::priv::on_action_add_plate(SimpleEvent&)
 {
     if (q != nullptr) {
+        // Solar3D Fusion: pick the printer for the new plate
+        std::string printer = fusion_pick_printer_for_new_plate();
+        if (printer == "\x01cancel")
+            return;
+        PresetBundle *bundle = wxGetApp().preset_bundle;
         partplate_list.add_plate();
+        if (bundle != nullptr && !printer.empty() && partplate_list.get_plate_count() > 1) {
+            const std::string current = bundle->printers.get_edited_preset().name;
+            bool need = printer != current || partplate_list.fusion_any_plate_printer();
+            if (need) {
+                for (int i = 0; i < partplate_list.get_plate_count(); ++i) {
+                    PartPlate *pl = partplate_list.get_plate(i);
+                    if (pl && pl->fusion_printer_name().empty())
+                        pl->fusion_set_printer_name(current);
+                }
+                partplate_list.get_plate(partplate_list.get_plate_count() - 1)->fusion_set_printer_name(printer);
+                fusion_rebuild_plates();
+                q->set_plater_dirty(true);
+            }
+        }
         update();
 
         // BBS set default view
@@ -20817,6 +20857,127 @@ void Plater::priv::on_plate_selected(SimpleEvent&)
     sidebar->update_incompatible_nozzle_notifications();
     update_ams_sync_unmatched_notification();
     sidebar->update_broken_mixed_filament_notification();
+
+    // Solar3D Fusion: the sidebar shows the selected plate's printer
+    wxGetApp().CallAfter([this]() { fusion_sync_printer_to_plate(); });
+}
+
+// ---------------- Solar3D Fusion: a printer per plate ----------------
+bool Plater::priv::fusion_before_printer_switch(const std::string &old_name, const std::string &new_name)
+{
+    if (m_fusion_syncing || partplate_list.get_plate_count() <= 1 || old_name == new_name)
+        return false;
+    PartPlate *cur = partplate_list.get_curr_plate();
+    if (cur == nullptr)
+        return false;
+    m_fusion_prev_cur = cur->fusion_printer_name();
+    // every plate remembers the printer it had, the selected one takes the new printer
+    for (int i = 0; i < partplate_list.get_plate_count(); ++i) {
+        PartPlate *pl = partplate_list.get_plate(i);
+        if (pl && pl->fusion_printer_name().empty())
+            pl->fusion_set_printer_name(old_name);
+    }
+    cur->fusion_set_printer_name(new_name);
+    return true;
+}
+
+void Plater::priv::fusion_after_printer_switch(bool multi, const std::string &new_name, bool aborted)
+{
+    if (!multi)
+        return;
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    PartPlate    *cur    = partplate_list.get_curr_plate();
+    if (bundle == nullptr || cur == nullptr)
+        return;
+    const std::string now = bundle->printers.get_edited_preset().name;
+    if (aborted || now != new_name)
+        cur->fusion_set_printer_name(now); // switch didn't happen (cancelled): the plate keeps the sidebar printer
+    fusion_rebuild_plates();
+    for (PartPlate *pl : partplate_list.get_plate_list())
+        pl->update_slice_result_valid_state(false);
+    q->set_plater_dirty(true);
+}
+
+void Plater::priv::fusion_rebuild_plates()
+{
+    partplate_list.fusion_refresh_layout(true);
+    m_fusion_force_bed = true;
+    q->set_bed_shape();
+    m_fusion_force_bed = false;
+    if (view3D) {
+        view3D->reload_scene(false);
+        if (auto *canvas = view3D->get_canvas3d()) canvas->set_as_dirty();
+    }
+    q->get_camera().requires_zoom_to_plate = REQUIRES_ZOOM_TO_ALL_PLATE;
+}
+
+void Plater::priv::fusion_sync_printer_to_plate()
+{
+    if (m_fusion_syncing || !q->is_view3D_shown() || partplate_list.get_plate_count() <= 1)
+        return;
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    PartPlate    *plate  = partplate_list.get_curr_plate();
+    if (bundle == nullptr || plate == nullptr)
+        return;
+    const std::string name = plate->fusion_printer_name();
+    if (name.empty() || name == bundle->printers.get_edited_preset().name || bundle->printers.find_preset(name, false) == nullptr)
+        return;
+    m_fusion_syncing = true;
+    if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER)) {
+        tab->select_preset(name);
+        q->on_config_change(bundle->full_config());
+    }
+    m_fusion_syncing = false;
+    fusion_rebuild_plates();
+    update();
+}
+
+// Popup with the printers you've added (one entry per model, no nozzle sizes). "" = same as now, "\x01cancel" = closed.
+std::string Plater::priv::fusion_pick_printer_for_new_plate()
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr)
+        return "";
+    const Preset &edited = bundle->printers.get_edited_preset();
+    std::vector<std::pair<wxString, std::string>> items; // label, preset name
+    std::set<std::string> models;
+    const std::string edited_model = edited.config.opt_string("printer_model");
+    for (const Preset &pr : bundle->printers.get_presets()) {
+        if (!pr.is_visible || pr.is_default || pr.printer_technology() != ptFFF)
+            continue;
+        if (pr.is_system) {
+            const std::string model = pr.config.opt_string("printer_model");
+            if (model.empty() || models.count(model))
+                continue;
+            models.insert(model);
+            std::string use = pr.name;
+            if (model == edited_model)
+                use = edited.name;
+            else if (Preset *sim = bundle->get_similar_printer_preset(model, ""))
+                use = sim->name;
+            items.emplace_back(from_u8(model), use);
+        } else if (!pr.is_project_embedded) {
+            items.emplace_back(from_u8(pr.name), pr.name);
+        }
+    }
+    if (items.size() <= 1)
+        return ""; // only one printer added: nothing to choose
+
+    wxMenu menu;
+    menu.Append(wxID_ANY, _L("New plate for:"))->Enable(false);
+    menu.AppendSeparator();
+    std::string chosen = "\x01cancel";
+    for (const auto &it : items) {
+        bool is_current = (it.second == edited.name) ||
+                          (bundle->printers.find_preset(it.second, false) &&
+                           bundle->printers.find_preset(it.second, false)->config.opt_string("printer_model") == edited_model && !edited_model.empty() &&
+                           bundle->printers.find_preset(it.second, false)->is_system);
+        wxMenuItem *mi = menu.Append(wxID_ANY, is_current ? it.first + "  " + _L("(current)") : it.first);
+        std::string name = it.second;
+        menu.Bind(wxEVT_MENU, [&chosen, name](wxCommandEvent &) { chosen = name; }, mi->GetId());
+    }
+    q->PopupMenu(&menu);
+    return chosen;
 }
 
 void Plater::priv::on_action_request_model_id(wxCommandEvent& evt)
@@ -22713,6 +22874,7 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
     Pointfs prev_wrapping_exclude_areas = partplate_list.get_wrapping_exclude_area();
     new_shape |= (height_to_lid != prev_height_lid) || (height_to_rod != prev_height_rod) || (prev_exclude_areas != exclude_areas)
         || (prev_wrapping_exclude_areas != wrapping_exclude_areas);
+    new_shape |= m_fusion_force_bed; // Solar3D Fusion
     if (!new_shape && partplate_list.get_logo_texture_filename() != custom_texture) {
         partplate_list.update_logo_texture_filename(custom_texture);
     }
@@ -31752,10 +31914,6 @@ void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
     }
 
     dlg.sync_spiral_mode(curr_plate->get_spiral_vase_mode(), !curr_plate->has_spiral_mode_config());
-    {
-        const auto* pp = curr_plate->config()->option<ConfigOptionString>("plate_printer");
-        dlg.sync_plate_printer(pp ? pp->value : "");
-    }
 
     dlg.Bind(EVT_SET_BED_TYPE_CONFIRM, [this, plate_index, &dlg](wxCommandEvent& e) {
         PartPlate* curr_plate = p->partplate_list.get_curr_plate();
@@ -31767,51 +31925,6 @@ void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
             set_plater_dirty(true);
         }
         BOOST_LOG_TRIVIAL(info) << boost::format("select bed type %1% for plate %2% at plate side") % bt_sel % plate_index;
-
-        // Solar3D Fusion: printer for this plate
-        {
-            PresetBundle* bundle = wxGetApp().preset_bundle;
-            const auto* old_opt = curr_plate->config()->option<ConfigOptionString>("plate_printer");
-            std::string old_printer = old_opt ? old_opt->value : "";
-            std::string new_printer = dlg.get_plate_printer();
-            if (new_printer == bundle->printers.get_selected_preset_name()) new_printer.clear();
-            if (new_printer != old_printer) {
-                // bed centre (plate-local) for a printer name, "" = the project printer
-                auto bed_center = [bundle](const std::string& name, Vec2d& size) {
-                    const Preset* pr = name.empty() ? &bundle->printers.get_edited_preset() : bundle->printers.find_preset(name, false);
-                    BoundingBoxf bb;
-                    if (pr != nullptr)
-                        if (const auto* area = pr->config.option<ConfigOptionPoints>("printable_area"))
-                            for (const Vec2d& pt : area->values) bb.merge(pt);
-                    size = bb.defined ? bb.size() : Vec2d(0, 0);
-                    return bb.defined ? bb.center() : Vec2d(0, 0);
-                };
-                Vec2d old_size, new_size;
-                Vec2d delta = bed_center(new_printer, new_size) - bed_center(old_printer, old_size);
-                // keep every part at the same spot relative to the bed centre
-                if (delta.norm() > 0.01) {
-                    for (const auto& oi : curr_plate->get_obj_and_inst_set()) {
-                        if (oi.first < 0 || oi.first >= (int)p->model.objects.size()) continue;
-                        ModelObject* mo = p->model.objects[oi.first];
-                        if (oi.second < 0 || oi.second >= (int)mo->instances.size()) continue;
-                        ModelInstance* mi = mo->instances[oi.second];
-                        mi->set_offset(mi->get_offset() + Vec3d(delta.x(), delta.y(), 0));
-                    }
-                    p->view3D->reload_scene(false);
-                }
-                if (new_printer.empty())
-                    curr_plate->config()->erase("plate_printer");
-                else
-                    curr_plate->config()->set_key_value("plate_printer", new ConfigOptionString(new_printer));
-                curr_plate->update_slice_result_valid_state(false);
-                update_project_dirty_from_presets();
-                set_plater_dirty(true);
-                if (!new_printer.empty())
-                    get_notification_manager()->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
-                        (boost::format(_u8L("Plate %1% now slices for %2% (bed %3% x %4% mm, from the plate's front-left corner). Parts were moved to keep their spot.")) %
-                            (plate_index + 1) % new_printer % int(new_size.x() + 0.5) % int(new_size.y() + 0.5)).str());
-            }
-        }
 
         if (dlg.get_first_layer_print_seq_choice() != 0)
             curr_plate->set_first_layer_print_sequence(dlg.get_first_layer_print_seq());
@@ -32617,6 +32730,8 @@ void Plater::post_process_string_object_exception(StringObjectException &err)
 
     return;
 }
+
+void Plater::fusion_sync_printer_to_plate() { p->fusion_sync_printer_to_plate(); }
 
 void Plater::update_objects_position_when_select_preset(const std::function<void()> &select_prest)
 {

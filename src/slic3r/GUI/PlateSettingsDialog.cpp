@@ -1,7 +1,5 @@
 #include "PlateSettingsDialog.hpp"
 #include "MsgDialog.hpp"
-#include "GUI_App.hpp"
-#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -412,24 +410,6 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
     top_sizer->Add(m_bed_type_txt, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxTOP | wxBOTTOM, FromDIP(5));
     top_sizer->Add(m_bed_type_choice, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT | wxTOP | wxBOTTOM, FromDIP(5));
 
-    // Solar3D Fusion: a different printer for this plate
-    if (!only_layer_seq) {
-        m_plate_printer_choice = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(240), -1), 0, NULL, wxCB_READONLY);
-        m_plate_printer_names.push_back("");
-        m_plate_printer_choice->Append(_L("Same as project printer"));
-        PresetCollection& printers = wxGetApp().preset_bundle->printers;
-        for (const Preset& p : printers.get_presets()) {
-            if (!p.is_visible || p.is_default || p.name.empty()) continue;
-            m_plate_printer_names.push_back(p.name);
-            m_plate_printer_choice->Append(from_u8(p.name));
-        }
-        m_plate_printer_choice->SetSelection(0);
-        wxStaticText* printer_txt = new wxStaticText(this, wxID_ANY, _L("Printer"));
-        printer_txt->SetFont(Label::Body_14);
-        top_sizer->Add(printer_txt, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxTOP | wxBOTTOM, FromDIP(5));
-        top_sizer->Add(m_plate_printer_choice, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT | wxTOP | wxBOTTOM, FromDIP(5));
-    }
-
     // Print Sequence
     m_print_seq_choice = new ComboBox( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(240),-1), 0, NULL, wxCB_READONLY );
     m_print_seq_choice->Append(_L("Same as Global Print Sequence"));
@@ -588,21 +568,6 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
 PlateSettingsDialog::~PlateSettingsDialog()
 {
 
-}
-
-void PlateSettingsDialog::sync_plate_printer(const std::string& printer)
-{
-    if (m_plate_printer_choice == nullptr) return;
-    for (size_t i = 0; i < m_plate_printer_names.size(); ++i)
-        if (m_plate_printer_names[i] == printer) { m_plate_printer_choice->SetSelection((int)i); return; }
-    m_plate_printer_choice->SetSelection(0);
-}
-
-std::string PlateSettingsDialog::get_plate_printer() const
-{
-    if (m_plate_printer_choice == nullptr) return "";
-    int sel = m_plate_printer_choice->GetSelection();
-    return (sel > 0 && sel < (int)m_plate_printer_names.size()) ? m_plate_printer_names[sel] : "";
 }
 
 void PlateSettingsDialog::sync_bed_type(BedType type)

@@ -4565,15 +4565,16 @@ void PartPlateList::update_unselected_plate_trans(int count) {
         return;
 	}
     m_update_unselected_plate_mats_vbo = true;
-    m_unselected_plate_trans.resize(count - 1);
+    m_unselected_plate_trans.clear();
     int cols = compute_colum_count(count);
-    int index = 0;
     for (size_t i = 0; i < count; i++) {
         if (i == m_current_plate) { continue; }
+        // Solar3D Fusion: plates with their own printer's bed are drawn one by one
+        if (i < m_plate_list.size() && m_plate_list[i] && m_plate_list[i]->m_fusion_geo) { continue; }
         Vec2d pos          = compute_shape_position(i, cols);
-        Vec3d plate_origin = Vec3d(pos.x(), pos.y(), 0);
-        m_unselected_plate_trans[index].set_offset(plate_origin);
-        index++;
+        Geometry::Transformation t;
+        t.set_offset(Vec3d(pos.x(), pos.y(), 0));
+        m_unselected_plate_trans.push_back(t);
     }
 }
 
@@ -4826,6 +4827,36 @@ void PartPlateList::calc_gridlines(const ExPolygon &poly, const BoundingBox &pp_
     m_gridlines_bolder.reset();
     if (!m_gridlines_bolder.init_model_from_lines(gridlines_bolder, GROUND_Z))
 		BOOST_LOG_TRIVIAL(error) << "Unable to create bed grid lines\n";
+}
+
+// Solar3D Fusion: same grid as calc_gridlines, built into the given models (for a plate with its own printer)
+void PartPlateList::calc_gridlines_into(const ExPolygon &poly, const BoundingBox &pp_bbox, GLModel &grid, GLModel &grid_bold)
+{
+    Polylines axes_lines, axes_lines_bolder;
+    int       count = 0;
+    for (coord_t x = pp_bbox.min(0); x <= pp_bbox.max(0); x += scale_(10.0)) {
+        Polyline line;
+        line.append(Point(x, pp_bbox.min(1)));
+        line.append(Point(x, pp_bbox.max(1)));
+        if ((count % 5) == 0) axes_lines_bolder.push_back(line); else axes_lines.push_back(line);
+        count++;
+    }
+    count = 0;
+    for (coord_t y = pp_bbox.min(1); y <= pp_bbox.max(1); y += scale_(10.0)) {
+        Polyline line;
+        line.append(Point(pp_bbox.min(0), y));
+        line.append(Point(pp_bbox.max(0), y));
+        if ((count % 5) == 0) axes_lines_bolder.push_back(line); else axes_lines.push_back(line);
+        count++;
+    }
+    Lines gridlines        = to_lines(intersection_pl(axes_lines, offset(poly, (float) SCALED_EPSILON)));
+    Lines gridlines_bolder = to_lines(intersection_pl(axes_lines_bolder, offset(poly, (float) SCALED_EPSILON)));
+    Lines contour_lines    = to_lines(poly);
+    std::copy(contour_lines.begin(), contour_lines.end(), std::back_inserter(gridlines));
+    grid.reset();
+    grid.init_model_from_lines(gridlines, GROUND_Z);
+    grid_bold.reset();
+    grid_bold.init_model_from_lines(gridlines_bolder, GROUND_Z);
 }
 
 void PartPlateList::calc_vertex_for_number(int index, bool one_number, GLModel &gl_model)
@@ -5261,8 +5292,28 @@ void PartPlateList::reset_size(int width, int depth, int height, bool reload_obj
 {
 	Vec3d origin1, origin2;
 
+	// Solar3D Fusion: plates are spaced for the biggest bed among the plates' own printers
+	m_fusion_base_width = width;
+	m_fusion_base_depth = depth;
+	for (PartPlate *plate : m_plate_list) {
+		Pointfs fs, fe;
+		if (fusion_plate_shape(plate, fs, fe, true)) {
+			BoundingBoxf bb(fs);
+			width = std::max(width, (int) std::ceil(bb.size().x()));
+			depth = std::max(depth, (int) std::ceil(bb.size().y()));
+		}
+	}
+
 	BOOST_LOG_TRIVIAL(info) << boost::format("before size: plate_width %1%, plate_depth %2%, plate_height %3%") % m_plate_width % m_plate_depth % m_plate_height;
 	BOOST_LOG_TRIVIAL(info) << boost::format("after size: plate_width %1%, plate_depth %2%, plate_height %3%") % width % depth % height;
+	if (m_plater && ((m_plate_width != width) || (m_plate_depth != depth)) && fusion_any_plate_printer()) {
+		// Solar3D Fusion: plates with their own printers: move the parts along with their plates
+		m_plate_height = height;
+		fusion_refresh_layout(true);
+		if (update_shapes)
+			set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
+		return;
+	}
 	if ((m_plate_width != width) || (m_plate_depth != depth) || (m_plate_height != height))
 	{
 		m_plate_width = width;
@@ -6759,7 +6810,10 @@ void PartPlateList::render_instance(bool bottom, bool only_current, bool only_bo
                     render_wrapping_detection_area(force_background_color);
                 }
             }
-            if (show_grid)
+            // Solar3D Fusion: a selected plate with its own printer's bed draws its own outline
+            bool cur_custom = m_current_plate >= 0 && m_current_plate < (int) m_plate_list.size() &&
+                              m_plate_list[m_current_plate] && m_plate_list[m_current_plate]->m_fusion_geo;
+            if (show_grid && !cur_custom)
                 render_grid(bottom); // for selected_plate
         }
        if (enable_multi_instance) {
@@ -6793,6 +6847,8 @@ void PartPlateList::render_instance(bool bottom, bool only_current, bool only_bo
        if (!enable_multi_instance) {
            wxGetApp().unbind_shader();
        }
+       if (!only_current)
+           fusion_render_custom_plates(bottom, force_background_color, show_grid);
 
        if (cur_shader) {
            wxGetApp().bind_shader(cur_shader);
@@ -7104,7 +7160,16 @@ bool PartPlateList::set_shapes(const Pointfs              &shape,
 		Vec2d pos;
 
 		pos = compute_shape_position(i, m_plate_cols);
-		plate->set_shape(shape, exclude_areas, extruder_areas, extruder_heights, pos, height_to_lid, height_to_rod);
+		Pointfs fusion_shape, fusion_exclude;
+		if (fusion_plate_shape(plate, fusion_shape, fusion_exclude)) {
+			// Solar3D Fusion: this plate is for another printer: its own bed, drawn with its own outline
+			plate->set_shape(fusion_shape, fusion_exclude, {}, {}, pos, height_to_lid, height_to_rod);
+			if (m_plater != nullptr)
+				fusion_build_geo(plate, fusion_shape, fusion_exclude);
+		} else {
+			plate->m_fusion_geo.reset();
+			plate->set_shape(shape, exclude_areas, extruder_areas, extruder_heights, pos, height_to_lid, height_to_rod);
+		}
 	}
 	is_load_bedtype_textures = false; //reload textures
     is_load_extruder_only_area_textures = false; // reload textures
@@ -7800,6 +7865,12 @@ int PartPlateList::load_from_3mf_structure(PlateDataPtrs& plate_data_list, int f
 		}
 
 	}
+	// Solar3D Fusion: plates with their own printers were saved spaced for the biggest bed; space them the same
+	// before parts are matched to plates (parts are already at their saved spots, so they don't move).
+	if (m_plater && fusion_any_plate_printer()) {
+		fusion_refresh_layout(false);
+		set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
+	}
 	print();
 	ret = reload_all_objects();
 	print();
@@ -8348,6 +8419,175 @@ void PartPlateList::on_filament_deleted(int filament_count, int filament_id)
         m_plate_list[i]->on_filament_deleted(filament_count, filament_id);
     }
     BOOST_LOG_TRIVIAL(info) << "filament_count=" << filament_count << " " << KV(log_key::filament_id, filament_id);
+}
+
+
+// ---------------- Solar3D Fusion: a printer per plate ----------------
+std::string PartPlate::fusion_printer_name() const
+{
+    const ConfigOption *opt = m_config.option("plate_printer");
+    const ConfigOptionString *str = dynamic_cast<const ConfigOptionString *>(opt);
+    return str ? str->value : std::string();
+}
+
+void PartPlate::fusion_set_printer_name(const std::string &name)
+{
+    if (name.empty())
+        m_config.erase("plate_printer");
+    else
+        m_config.set_key_value("plate_printer", new ConfigOptionString(name));
+}
+
+bool PartPlateList::fusion_any_plate_printer() const
+{
+    for (PartPlate *plate : m_plate_list)
+        if (plate && !plate->fusion_printer_name().empty())
+            return true;
+    return false;
+}
+
+bool PartPlateList::fusion_plate_shape(PartPlate *plate, Pointfs &shape, Pointfs &exclude, bool for_size) const
+{
+    if (plate == nullptr || m_plater == nullptr)
+        return false;
+    const std::string name = plate->fusion_printer_name();
+    if (name.empty() || !(&wxGetApp()) || wxGetApp().preset_bundle == nullptr)
+        return false;
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (!for_size && name == bundle->printers.get_edited_preset().name)
+        return false; // same printer as the sidebar: the normal bed
+    const Preset *preset = bundle->printers.find_preset(name, false);
+    if (preset == nullptr)
+        return false;
+    const auto *area = preset->config.option<ConfigOptionPoints>("printable_area");
+    if (area == nullptr || area->values.size() < 3)
+        return false;
+    if (!for_size && area->values == m_shape)
+        return false; // same bed size, nothing to draw differently
+    shape = area->values;
+    exclude.clear();
+    if (const auto *ex = preset->config.option<ConfigOptionPoints>("bed_exclude_area"))
+        if (ex->values.size() >= 3)
+            exclude = ex->values;
+    return true;
+}
+
+void PartPlateList::fusion_build_geo(PartPlate *plate, const Pointfs &shape, const Pointfs &exclude)
+{
+    if (!plate->m_fusion_geo)
+        plate->m_fusion_geo = std::make_shared<PartPlate::FusionGeo>();
+    PartPlate::FusionGeo &geo = *plate->m_fusion_geo;
+
+    // reuse the normal outline builders by pointing them at this printer's bed for a moment
+    Pointfs saved_shape = m_shape, saved_exclude = m_exclude_areas;
+    m_shape         = shape;
+    m_exclude_areas = exclude;
+    ExPolygon poly, exclude_poly;
+    generate_print_polygon(poly);
+    generate_exclude_polygon(exclude_poly);
+    m_shape         = saved_shape;
+    m_exclude_areas = saved_exclude;
+
+    calc_triangles_from_polygon(poly, geo.triangles);
+    if (exclude_poly.empty())
+        geo.exclude.reset();
+    else
+        calc_triangles_from_polygon(exclude_poly, geo.exclude);
+    calc_gridlines_into(poly, poly.contour.bounding_box(), geo.grid, geo.grid_bold);
+}
+
+void PartPlateList::fusion_render_custom_plates(bool bottom, bool force_background_color, bool show_grid)
+{
+    bool any = false;
+    for (PartPlate *plate : m_plate_list)
+        if (plate && plate->m_fusion_geo) { any = true; break; }
+    if (!any)
+        return;
+
+    const Camera &camera   = wxGetApp().plater()->get_camera();
+    auto          view_mat = camera.get_view_matrix();
+    auto          proj_mat = camera.get_projection_matrix();
+    const auto   &shader   = wxGetApp().get_shader("flat");
+    if (!shader)
+        return;
+    wxGetApp().bind_shader(shader);
+    shader->set_uniform("projection_matrix", proj_mat);
+    const auto &ogl = wxGetApp().get_opengl_manager();
+    int cols = compute_colum_count((int) m_plate_list.size());
+    for (size_t i = 0; i < m_plate_list.size(); ++i) {
+        PartPlate *plate = m_plate_list[i];
+        if (!plate || !plate->m_fusion_geo)
+            continue;
+        PartPlate::FusionGeo &geo = *plate->m_fusion_geo;
+        bool selected = (int) i == m_current_plate;
+        Vec2d pos = compute_shape_position((int) i, cols);
+        Geometry::Transformation t;
+        t.set_offset(Vec3d(pos.x(), pos.y(), 0));
+        shader->set_uniform("view_model_matrix", view_mat * t.get_matrix());
+        if (!bottom) {
+            ColorRGBA bg = force_background_color ? PartPlate::DEFAULT_COLOR :
+                           (m_is_dark ? PartPlate::UNSELECT_DARK_COLOR : PartPlate::UNSELECT_COLOR);
+            if (!selected) {
+                geo.triangles.set_color(bg);
+                geo.triangles.render_geometry();
+            }
+            if (!force_background_color && geo.exclude.is_initialized()) {
+                geo.exclude.set_color(selected ? ColorRGBA{0.765f, 0.7686f, 0.7686f, 1.0f} : ColorRGBA{0.9f, 0.9f, 0.9f, 1.0f});
+                geo.exclude.render_geometry();
+            }
+        }
+        if (show_grid || !selected) {
+            ColorRGBA line = bottom ? PartPlate::LINE_BOTTOM_COLOR :
+                             selected ? (m_is_dark ? PartPlate::LINE_TOP_SEL_DARK_COLOR : PartPlate::LINE_TOP_SEL_COLOR) :
+                                        (m_is_dark ? PartPlate::LINE_TOP_DARK_COLOR : PartPlate::LINE_TOP_COLOR);
+            ogl->set_line_width(1.0f * m_scale_factor);
+            geo.grid.set_color(line);
+            geo.grid.render_geometry();
+            ogl->set_line_width(2.0f * m_scale_factor);
+            geo.grid_bold.set_color(line);
+            geo.grid_bold.render_geometry();
+        }
+    }
+    wxGetApp().unbind_shader();
+}
+
+void PartPlateList::fusion_refresh_layout(bool move_instances)
+{
+    const std::lock_guard<std::mutex> local_lock(m_plates_mutex);
+    int width = m_fusion_base_width > 0 ? m_fusion_base_width : m_plate_width;
+    int depth = m_fusion_base_depth > 0 ? m_fusion_base_depth : m_plate_depth;
+    for (PartPlate *plate : m_plate_list) {
+        Pointfs fs, fe;
+        if (fusion_plate_shape(plate, fs, fe, true)) {
+            BoundingBoxf bb(fs);
+            width = std::max(width, (int) std::ceil(bb.size().x()));
+            depth = std::max(depth, (int) std::ceil(bb.size().y()));
+        }
+    }
+    if (width != m_plate_width || depth != m_plate_depth) {
+        // spacing changed: move every plate, and the parts on it, to its new spot
+        m_plate_width = width;
+        m_plate_depth = depth;
+        for (unsigned int i = 0; i < (unsigned int) m_plate_list.size(); ++i) {
+            PartPlate *plate = m_plate_list[i];
+            Vec3d new_origin = compute_origin(i, m_plate_cols);
+            Vec3d delta      = new_origin - plate->m_origin;
+            if (move_instances && plate->m_model && (delta.x() != 0 || delta.y() != 0)) {
+                for (const auto &oi : plate->obj_to_instance_set) {
+                    if (oi.first < 0 || oi.first >= (int) plate->m_model->objects.size()) continue;
+                    ModelObject *object = plate->m_model->objects[oi.first];
+                    if (oi.second < 0 || oi.second >= (int) object->instances.size()) continue;
+                    ModelInstance *inst = object->instances[oi.second];
+                    Vec3d off = inst->get_transformation().get_offset();
+                    inst->set_offset(Vec3d(off.x() + delta.x(), off.y() + delta.y(), off.z()));
+                    object->invalidate_bounding_box();
+                }
+            }
+            plate->set_pos_and_size(new_origin, m_plate_width, m_plate_depth, m_plate_height, false, false);
+        }
+        Vec3d origin2 = compute_origin_for_unprintable();
+        unprintable_plate.set_pos_and_size(origin2, m_plate_width, m_plate_depth, m_plate_height, move_instances, false);
+    }
 }
 
 }//end namespace GUI
