@@ -48,9 +48,8 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          pip install git-restore-mtime
-          git restore-mtime --skip-missing
-          if ($LASTEXITCODE -ne 0) { Write-Output "restore-mtime failed: full rebuild"; exit 0 }
+          python .github/scripts/restore_mtime.py
+          if ($LASTEXITCODE -ne 0) { Write-Output "restore_mtime failed: full rebuild"; exit 0 }
 
       - name: Drop older saved builds (keeps one)
         if: inputs.os == 'windows-latest' && steps.winbuild.outputs.cache-matched-key != ''
