@@ -2088,6 +2088,14 @@ void PrintConfigDef::init_fff_params()
     def->max        = 120;
     def->set_default_value(new ConfigOptionInts{45});
 
+    // Solar3D Fusion: per-plate printer (plate setting only; empty = the project printer)
+    def = this->add("plate_printer", coString);
+    def->label = L("Plate printer");
+    def->tooltip = L("Printer this plate is sliced for. Empty means the project's printer.");
+    def->mode = comDevelop;
+    def->cli = ConfigOptionDef::nocli;
+    def->set_default_value(new ConfigOptionString(""));
+
     def = this->add("curr_bed_type", coEnum);
     def->label = L("Bed type");
     def->tooltip = L("Bed types supported by the printer");

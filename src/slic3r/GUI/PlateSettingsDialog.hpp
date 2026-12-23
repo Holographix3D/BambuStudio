@@ -105,6 +105,9 @@ public:
     void sync_first_layer_print_seq(int selection, const std::vector<int>& seq = std::vector<int>());
     void sync_other_layers_print_seq(int selection, const std::vector<LayerPrintSequence>& seq);
     void sync_spiral_mode(bool spiral_mode, bool as_global);
+    // Solar3D Fusion: printer for this plate ("" = same as the project)
+    void sync_plate_printer(const std::string& printer);
+    std::string get_plate_printer() const;
     wxString to_bed_type_name(BedType bed_type);
     wxString to_print_sequence_name(PrintSequence print_seq);
     void on_dpi_changed(const wxRect& suggested_rect) override;
@@ -165,6 +168,8 @@ protected:
     ComboBox* m_print_seq_choice { nullptr };
     ComboBox* m_first_layer_print_seq_choice { nullptr };
     ComboBox* m_spiral_mode_choice { nullptr };
+    ComboBox* m_plate_printer_choice { nullptr };
+    std::vector<std::string> m_plate_printer_names; // index 0 = same as project
     DragCanvas* m_drag_canvas;
     OtherLayersSeqPanel* m_other_layers_seq_panel;
     Button* m_button_ok;

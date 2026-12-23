@@ -288,6 +288,27 @@ void                SelectMachineDialog::init_machine_bed_types()
                                    "pc", "pe", "pei", "pte", "suprtack", "3deffect"};
     }
 }
+
+// Solar3D Fusion: the printer type the plate being sent was sliced for (a plate can have its own printer)
+static std::string fusion_printer_type(PresetBundle* bundle, Plater* plater, int plate_idx)
+{
+    if (bundle == nullptr) return {};
+    std::string type = bundle->printers.get_edited_preset().get_printer_type(bundle);
+    if (plater == nullptr) return type;
+    PartPlateList& list = plater->get_partplate_list();
+    PartPlate* plate = (plate_idx >= 0 && plate_idx < list.get_plate_count()) ? list.get_plate(plate_idx) : list.get_curr_plate();
+    if (plate == nullptr) return type;
+    const auto* opt = plate->config()->option<ConfigOptionString>("plate_printer");
+    if (opt == nullptr || opt->value.empty()) return type;
+    const Preset* p = bundle->printers.find_preset(opt->value, false);
+    if (p == nullptr || !p->config.has("printer_model")) return type;
+    const std::string model = p->config.opt_string("printer_model");
+    for (const auto& v : bundle->vendors)
+        for (const auto& m : v.second.models)
+            if (m.name == model) return m.model_id;
+    return type;
+}
+
 SelectMachineDialog::SelectMachineDialog(Plater *plater)
     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Send print job"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
     , m_plater(plater), m_export_3mf_cancel(false)
@@ -624,7 +645,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
     m_filament_panel_left_sizer = new wxBoxSizer(wxVERTICAL);
     auto left_recommend_title_sizer = new wxBoxSizer(wxHORIZONTAL);
-    std::string sm_pt = wxGetApp().preset_bundle->printers.get_edited_preset().get_printer_type(wxGetApp().preset_bundle);
+    std::string sm_pt = fusion_printer_type(wxGetApp().preset_bundle, m_plater, m_print_plate_idx);
     m_filament_left_title = new Label(m_filament_left_panel, GetNozzleTitleLabel(2, sm_pt, m_slice_context, nullptr, DEPUTY_EXTRUDER_ID));
     m_filament_left_title->SetFont(::Label::Head_13);
     m_filament_left_title->SetBackgroundColour(wxColour("#F8F8F8"));
@@ -2226,7 +2247,7 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
             std::string target_model_id;
             if (m_print_type == PrintFromType::FROM_NORMAL){
                 PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-                target_model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+                target_model_id = fusion_printer_type(preset_bundle, m_plater, m_print_plate_idx);
             }
             else if (m_print_type == PrintFromType::FROM_SDCARD_VIEW || m_print_type == PrintFromType::FROM_PRINT_QUEUE) {
                 if (m_required_data_plate_data_list.size() > 0) {
@@ -2392,7 +2413,7 @@ bool SelectMachineDialog::is_blocking_printing(MachineObject* obj_)
 
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-        source_model = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+        source_model = fusion_printer_type(preset_bundle, m_plater, m_print_plate_idx);
 
 
     }else if (m_print_type == PrintFromType::FROM_SDCARD_VIEW || m_print_type == PrintFromType::FROM_PRINT_QUEUE) {
@@ -2501,20 +2522,20 @@ bool SelectMachineDialog::is_same_printer_model()
     }
 
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    if (preset_bundle && preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle) != obj_->printer_type) {
+    if (preset_bundle && fusion_printer_type(preset_bundle, m_plater, m_print_plate_idx) != obj_->printer_type) {
 
         if ((obj_->is_support_upgrade_kit && obj_->installed_upgrade_kit)
-            && (preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle) == "C12")) {
+            && (fusion_printer_type(preset_bundle, m_plater, m_print_plate_idx) == "C12")) {
             return true;
         }
 
-        BOOST_LOG_TRIVIAL(info) << "printer_model: source = " << preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+        BOOST_LOG_TRIVIAL(info) << "printer_model: source = " << fusion_printer_type(preset_bundle, m_plater, m_print_plate_idx);
         BOOST_LOG_TRIVIAL(info) << "printer_model: target = " << obj_->printer_type;
         return false;
     }
 
     if (obj_->is_support_upgrade_kit && obj_->installed_upgrade_kit) {
-        BOOST_LOG_TRIVIAL(info) << "printer_model: source = " << preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+        BOOST_LOG_TRIVIAL(info) << "printer_model: source = " << fusion_printer_type(preset_bundle, m_plater, m_print_plate_idx);
         BOOST_LOG_TRIVIAL(info) << "printer_model: target = " << obj_->printer_type << " (plus)";
         return false;
     }
@@ -4183,7 +4204,7 @@ _collect_sorted_machines(Slic3r::DeviceManager* dev_manager,
 
     /* Step 1 :Collect the target and compatible types*/
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    const std::string& printer_type = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+    const std::string& printer_type = fusion_printer_type(preset_bundle, wxGetApp().plater(), -1);
     const auto& compatible_types_list = DevPrinterConfigUtil::get_compatible_machine(printer_type);
     std::set<std::string> compatible_types_set(compatible_types_list.begin(), compatible_types_list.end());
 
@@ -4251,7 +4272,7 @@ std::string SelectMachineDialog::get_source_printer_model() const
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         PresetBundle* preset_bundle = wxGetApp().preset_bundle;
         if (!preset_bundle) return std::string();
-        return preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+        return fusion_printer_type(preset_bundle, m_plater, m_print_plate_idx);
     }
 
     if (m_print_type == PrintFromType::FROM_SDCARD_VIEW || m_print_type == PrintFromType::FROM_PRINT_QUEUE) {
@@ -4691,7 +4712,7 @@ static wxString _check_kval_not_default(const MachineObject* obj, const std::vec
 static wxString _get_nozzle_name(int total_ext_count, int ext_id)
 {
     if (total_ext_count == 2) {
-        std::string pt = wxGetApp().preset_bundle->printers.get_edited_preset().get_printer_type(wxGetApp().preset_bundle);
+        std::string pt = fusion_printer_type(wxGetApp().preset_bundle, wxGetApp().plater(), -1);
         return _L(DevPrinterConfigUtil::get_toolhead_display_name(pt, ext_id, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase));
     }
 
@@ -4714,7 +4735,7 @@ static wxString _get_ext_loc_str(const std::unordered_set<int>& extruders, int t
         else if (extruders.size() == 1)
         {
             auto iter = extruders.begin();
-            std::string pt = wxGetApp().preset_bundle->printers.get_edited_preset().get_printer_type(wxGetApp().preset_bundle);
+            std::string pt = fusion_printer_type(wxGetApp().preset_bundle, wxGetApp().plater(), -1);
             return _L(DevPrinterConfigUtil::get_toolhead_display_name(pt, *iter, ToolHeadComponent::Extruder, ToolHeadNameCase::LowerCase));
         }
     }
@@ -5281,7 +5302,7 @@ void SelectMachineDialog::set_default()
     {
         const std::string sm_init_pt = m_print_type == PrintFromType::FROM_PRINT_QUEUE && m_queue_print_context
             ? m_queue_print_context->plate_data->printer_model_id
-            : wxGetApp().preset_bundle->printers.get_edited_preset().get_printer_type(wxGetApp().preset_bundle);
+            : fusion_printer_type(wxGetApp().preset_bundle, m_plater, m_print_plate_idx);
         m_filament_left_title->SetLabel(GetNozzleTitleLabel(2, sm_init_pt, m_slice_context, nullptr, DEPUTY_EXTRUDER_ID));
         m_filament_right_title->SetLabel(GetNozzleTitleLabel(2, sm_init_pt, m_slice_context, nullptr, MAIN_EXTRUDER_ID));
     }

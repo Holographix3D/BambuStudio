@@ -344,6 +344,8 @@ static constexpr const char* LAST_TRIANGLE_ID_ATTR = "lastid";
 static constexpr const char* SUBTYPE_ATTR = "subtype";
 static constexpr const char* LOCK_ATTR = "locked";
 static constexpr const char* BED_TYPE_ATTR = "bed_type";
+// Solar3D Fusion: printer preset this plate slices for (empty/missing = the project printer)
+static constexpr const char* PLATE_PRINTER_ATTR = "plate_printer";
 static constexpr const char* PRINT_SEQUENCE_ATTR = "print_sequence";
 static constexpr const char* FIRST_LAYER_PRINT_SEQUENCE_ATTR = "first_layer_print_sequence";
 static constexpr const char* OTHER_LAYERS_PRINT_SEQUENCE_ATTR = "other_layers_print_sequence";
@@ -5054,6 +5056,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             else if (key == OTHER_LAYERS_PRINT_SEQUENCE_NUMS_ATTR) {
                 m_curr_plater->config.set_key_value("other_layers_print_sequence_nums", new ConfigOptionInt(stoi(value)));
             }
+            else if (key == PLATE_PRINTER_ATTR) {
+                std::string printer = xml_unescape(value.c_str());
+                if (!printer.empty())
+                    m_curr_plater->config.set_key_value("plate_printer", new ConfigOptionString(printer));
+            }
             else if (key == SPIRAL_VASE_MODE) {
                 bool spiral_mode = false;
                 std::istringstream(value) >> std::boolalpha >> spiral_mode;
@@ -8839,6 +8846,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 t_config_enum_names bed_type_names = ConfigOptionEnum<BedType>::get_enum_names();
                 if (bed_type_opt != nullptr && bed_type_names.size() > bed_type_opt->getInt())
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << BED_TYPE_ATTR << "\" " << VALUE_ATTR << "=\"" << bed_type_names[bed_type_opt->getInt()] << "\"/>\n";
+                if (const ConfigOptionString* pp = plate_data->config.option<ConfigOptionString>("plate_printer"); pp != nullptr && !pp->value.empty())
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PLATE_PRINTER_ATTR << "\" " << VALUE_ATTR << "=\"" << xml_escape(pp->value) << "\"/>\n";
 
                 ConfigOption* print_sequence_opt = plate_data->config.option("print_sequence");
                 t_config_enum_names print_sequence_names = ConfigOptionEnum<PrintSequence>::get_enum_names();

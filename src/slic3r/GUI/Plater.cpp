@@ -15548,6 +15548,36 @@ static std::vector<int> resolve_filament_volume_maps_for_apply(PresetBundle *pre
     return f_volume_maps;
 }
 
+// ---------- Solar3D Fusion: a plate can be sliced for a different printer than the project ----------
+// Swaps in that printer's machine settings (bed, start/end G-code, limits, ...). Print and filament settings stay.
+static const Preset* plate_printer_preset(PresetBundle* bundle, const PartPlate* plate)
+{
+    if (bundle == nullptr || plate == nullptr) return nullptr;
+    const auto* opt = const_cast<PartPlate*>(plate)->config()->option<ConfigOptionString>("plate_printer");
+    if (opt == nullptr || opt->value.empty() || opt->value == bundle->printers.get_selected_preset_name()) return nullptr;
+    return bundle->printers.find_preset(opt->value, false);
+}
+
+static void apply_plate_printer(PresetBundle* bundle, const PartPlate* plate, DynamicPrintConfig& cfg)
+{
+    const Preset* p = plate_printer_preset(bundle, plate);
+    if (p == nullptr) return;
+    // Different nozzle/extruder counts can't be mixed safely; keep the project printer then.
+    const auto* own = cfg.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto* other = p->config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (own == nullptr || other == nullptr || own->values.size() != other->values.size()) {
+        BOOST_LOG_TRIVIAL(warning) << "Solar3D Fusion: plate printer " << p->name << " has a different extruder count, ignored";
+        return;
+    }
+    for (const std::string& key : Preset::printer_options()) {
+        if (key == "inherits" || key == "printer_settings_id") continue;
+        if (const ConfigOption* o = p->config.option(key))
+            cfg.set_key_value(key, o->clone());
+    }
+    cfg.set_key_value("printer_settings_id", new ConfigOptionString(p->name));
+    if (const ConfigOption* m = p->config.option("printer_model")) cfg.set_key_value("printer_model", m->clone());
+}
+
 // Build the print-apply config for a given plate, honoring both multi-extruder machines and
 // single-extruder multi-nozzle machines (handle_hotend_as_extruder). For the latter the
 // plate-specific filament_map_mode and filament_nozzle_map must be injected into the config;
@@ -15560,8 +15590,11 @@ static DynamicPrintConfig build_plate_apply_config(PresetBundle* preset_bundle, 
     auto ext_max_nozzle = full_cfg.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
     bool has_multi_nozzle = ext_max_nozzle && std::any_of(ext_max_nozzle->values.begin(), ext_max_nozzle->values.end(), [](int v) { return v > 1; });
     bool multi_extruder = preset_bundle->get_printer_extruder_count() > 1;
-    if (!multi_extruder && !has_multi_nozzle)
-        return preset_bundle->full_config(false);
+    if (!multi_extruder && !has_multi_nozzle) {
+        DynamicPrintConfig c = preset_bundle->full_config(false);
+        apply_plate_printer(preset_bundle, plate, c);
+        return c;
+    }
 
     std::vector<int> f_maps = plate->get_real_filament_maps(preset_bundle->project_config);
     std::vector<int> f_volume_maps = resolve_filament_volume_maps_for_apply(preset_bundle, plate, f_maps);
@@ -15577,6 +15610,7 @@ static DynamicPrintConfig build_plate_apply_config(PresetBundle* preset_bundle, 
         if (!plate_nozzle_maps.empty())
             apply_config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = plate_nozzle_maps;
     }
+    apply_plate_printer(preset_bundle, plate, apply_config);
     return apply_config;
 }
 
@@ -15625,11 +15659,15 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         if (!plate_nozzle_maps.empty()) {
             apply_config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = plate_nozzle_maps;
         }
+        apply_plate_printer(preset_bundle, cur_plate, apply_config);
         invalidated = background_process.apply(this->model, apply_config);
         background_process.fff_print()->set_extruder_filament_info(get_extruder_filament_info());
     }
-    else
-        invalidated = background_process.apply(this->model, preset_bundle->full_config(false));
+    else {
+        DynamicPrintConfig plate_cfg = preset_bundle->full_config(false);
+        apply_plate_printer(preset_bundle, background_process.get_current_plate(), plate_cfg);
+        invalidated = background_process.apply(this->model, plate_cfg);
+    }
 
     background_process.fff_print()->set_nozzle_loaded_filament_info(nozzle_loaded_filament_info);
 
@@ -31714,6 +31752,10 @@ void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
     }
 
     dlg.sync_spiral_mode(curr_plate->get_spiral_vase_mode(), !curr_plate->has_spiral_mode_config());
+    {
+        const auto* pp = curr_plate->config()->option<ConfigOptionString>("plate_printer");
+        dlg.sync_plate_printer(pp ? pp->value : "");
+    }
 
     dlg.Bind(EVT_SET_BED_TYPE_CONFIRM, [this, plate_index, &dlg](wxCommandEvent& e) {
         PartPlate* curr_plate = p->partplate_list.get_curr_plate();
@@ -31725,6 +31767,51 @@ void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
             set_plater_dirty(true);
         }
         BOOST_LOG_TRIVIAL(info) << boost::format("select bed type %1% for plate %2% at plate side") % bt_sel % plate_index;
+
+        // Solar3D Fusion: printer for this plate
+        {
+            PresetBundle* bundle = wxGetApp().preset_bundle;
+            const auto* old_opt = curr_plate->config()->option<ConfigOptionString>("plate_printer");
+            std::string old_printer = old_opt ? old_opt->value : "";
+            std::string new_printer = dlg.get_plate_printer();
+            if (new_printer == bundle->printers.get_selected_preset_name()) new_printer.clear();
+            if (new_printer != old_printer) {
+                // bed centre (plate-local) for a printer name, "" = the project printer
+                auto bed_center = [bundle](const std::string& name, Vec2d& size) {
+                    const Preset* pr = name.empty() ? &bundle->printers.get_edited_preset() : bundle->printers.find_preset(name, false);
+                    BoundingBoxf bb;
+                    if (pr != nullptr)
+                        if (const auto* area = pr->config.option<ConfigOptionPoints>("printable_area"))
+                            for (const Vec2d& pt : area->values) bb.merge(pt);
+                    size = bb.defined ? bb.size() : Vec2d(0, 0);
+                    return bb.defined ? bb.center() : Vec2d(0, 0);
+                };
+                Vec2d old_size, new_size;
+                Vec2d delta = bed_center(new_printer, new_size) - bed_center(old_printer, old_size);
+                // keep every part at the same spot relative to the bed centre
+                if (delta.norm() > 0.01) {
+                    for (const auto& oi : curr_plate->get_obj_and_inst_set()) {
+                        if (oi.first < 0 || oi.first >= (int)p->model.objects.size()) continue;
+                        ModelObject* mo = p->model.objects[oi.first];
+                        if (oi.second < 0 || oi.second >= (int)mo->instances.size()) continue;
+                        ModelInstance* mi = mo->instances[oi.second];
+                        mi->set_offset(mi->get_offset() + Vec3d(delta.x(), delta.y(), 0));
+                    }
+                    p->view3D->reload_scene(false);
+                }
+                if (new_printer.empty())
+                    curr_plate->config()->erase("plate_printer");
+                else
+                    curr_plate->config()->set_key_value("plate_printer", new ConfigOptionString(new_printer));
+                curr_plate->update_slice_result_valid_state(false);
+                update_project_dirty_from_presets();
+                set_plater_dirty(true);
+                if (!new_printer.empty())
+                    get_notification_manager()->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                        (boost::format(_u8L("Plate %1% now slices for %2% (bed %3% x %4% mm, from the plate's front-left corner). Parts were moved to keep their spot.")) %
+                            (plate_index + 1) % new_printer % int(new_size.x() + 0.5) % int(new_size.y() + 0.5)).str());
+            }
+        }
 
         if (dlg.get_first_layer_print_seq_choice() != 0)
             curr_plate->set_first_layer_print_sequence(dlg.get_first_layer_print_seq());
