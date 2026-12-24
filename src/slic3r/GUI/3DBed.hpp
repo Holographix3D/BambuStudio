@@ -166,7 +166,7 @@ private:
     void render_axes() const;
     void render_system(GLCanvas3D& canvas, bool bottom) const;
     //void render_texture(bool bottom, GLCanvas3D& canvas) const;
-    void render_model() const;
+    void render_model(bool from_below = false) const;
     void render_custom(GLCanvas3D& canvas, bool bottom);
     void render_default(bool bottom);
     void release_VBOs();

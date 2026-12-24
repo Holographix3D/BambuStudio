@@ -26,10 +26,18 @@
 static const float GROUND_Z = -0.04f;
 static const std::array<float, 4> DEFAULT_MODEL_COLOR = { 0.3255f, 0.337f, 0.337f, 1.0f };
 static const std::array<float, 4> DEFAULT_MODEL_COLOR_DARK = { 0.255f, 0.255f, 0.283f, 1.0f };
+
 static const std::array<float, 4> PICKING_MODEL_COLOR = { 0.0f, 0.0f, 0.0f, 1.0f };
 
 namespace Slic3r {
 namespace GUI {
+
+// Solar3D Fusion: the bed stays in view when the camera goes below it (see-through, so the models above still show)
+static bool fusion_bed_from_below()
+{
+    AppConfig *cfg = wxGetApp().app_config;
+    return cfg == nullptr || cfg->get("fusion_bed_from_below") != "0";
+}
 
 bool GeometryBuffer::set_from_triangles(const std::vector<Vec2f> &triangles, float z)
 {
@@ -465,6 +473,8 @@ void Bed3D::render_system(GLCanvas3D& canvas, bool bottom) const
 {
     if (!bottom)
         render_model();
+    else if (fusion_bed_from_below())
+        render_model(true);
 
     /*if (show_texture)
         render_texture(bottom, canvas);*/
@@ -661,7 +671,7 @@ void Bed3D::update_bed_triangles()
     const_cast<BoundingBoxf3 &>(m_extended_bounding_box)  = calc_extended_bounding_box();
 }
 
-void Bed3D::render_model() const
+void Bed3D::render_model(bool from_below) const
 {
     if (m_model_filename.empty())
         return;
@@ -704,7 +714,20 @@ void Bed3D::render_model() const
                 //use -1 ad a invalid type
                 shader->set_uniform("print_volume.type", -1);
             }
+            if (from_below) {
+                std::array<float, 4> c = m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR;
+                c[3]                   = 0.6f;
+                model->set_color(-1, c);
+                glsafe(::glEnable(GL_BLEND));
+                glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+                glsafe(::glDepthMask(GL_FALSE));
+            }
             model->render_geometry();
+            if (from_below) {
+                glsafe(::glDepthMask(GL_TRUE));
+                glsafe(::glDisable(GL_BLEND));
+                model->set_color(-1, m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR);
+            }
             wxGetApp().unbind_shader();
         }
     }
@@ -719,6 +742,8 @@ void Bed3D::render_custom(GLCanvas3D& canvas, bool bottom)
 
     if (!bottom)
         render_model();
+    else if (fusion_bed_from_below())
+        render_model(true);
 
     /*if (show_texture)
         render_texture(bottom, canvas);*/

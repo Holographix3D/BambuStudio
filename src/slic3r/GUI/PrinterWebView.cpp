@@ -31,6 +31,13 @@
 #include <wx/weakref.h>
 #include <wx/thread.h>
 #include <algorithm>
+#include <chrono>
+#include <mutex>
+#include <map>
+#include <openssl/evp.h>
+#include "Widgets/Button.hpp"
+#include "Widgets/Label.hpp"
+#include "Widgets/StateColor.hpp"
 
 namespace pt = boost::property_tree;
 
@@ -62,6 +69,42 @@ PrinterWebView::PrinterWebView(wxWindow *parent, const wxString &view_name, WebV
 
     SetSizer(topsizer);
 
+    // Solar3D Fusion: a bar above the printer's own web page, with the way back to the device page
+    m_webui_bar = new wxPanel(this);
+    m_webui_bar->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#F7F7F7")));
+    {
+        auto *bs = new wxBoxSizer(wxHORIZONTAL);
+        auto *back = new Button(m_webui_bar, _L("Back to the device page"));
+        back->SetCornerRadius(FromDIP(14));
+        back->SetPaddingSize(wxSize(FromDIP(14), FromDIP(5)));
+        back->SetFont(Label::Body_13);
+        back->SetBackgroundColor(StateColor(std::pair{ThemeColor::BrandGreenHovered, (int) StateColor::Hovered},
+                                            std::pair{ThemeColor::BrandGreen, (int) StateColor::Normal}));
+        back->SetBorderColor(StateColor(std::pair{ThemeColor::BrandGreen, (int) StateColor::Normal}));
+        back->SetTextColor(StateColor(std::pair{wxColour(255, 255, 254), (int) StateColor::Normal}));
+        back->Bind(wxEVT_BUTTON, [](wxCommandEvent &) {
+            if (MainFrame *m = wxGetApp().mainframe) m->fusion_show_device_page(true);
+        });
+        m_webui_label = new wxStaticText(m_webui_bar, wxID_ANY, "");
+        m_webui_label->SetFont(Label::Body_12);
+        m_webui_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
+        auto *open = new Button(m_webui_bar, _L("Open in browser"));
+        open->SetCornerRadius(FromDIP(14));
+        open->SetPaddingSize(wxSize(FromDIP(14), FromDIP(5)));
+        open->SetFont(Label::Body_13);
+        open->SetBackgroundColor(StateColor(std::pair{wxColour("#D9D9D9"), (int) StateColor::Hovered},
+                                            std::pair{wxColour("#EEEEEE"), (int) StateColor::Normal}));
+        open->SetBorderColor(StateColor(std::pair{wxColour("#EEEEEE"), (int) StateColor::Normal}));
+        open->SetTextColor(StateColor(std::pair{wxColour("#262E30"), (int) StateColor::Normal}));
+        open->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { if (!m_webui_url.empty()) wxLaunchDefaultBrowser(m_webui_url); });
+        bs->Add(back, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, FromDIP(8));
+        bs->Add(m_webui_label, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(12));
+        bs->Add(open, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
+        m_webui_bar->SetSizer(bs);
+    }
+    topsizer->Add(m_webui_bar, 0, wxEXPAND);
+    m_webui_bar->Hide();
+
     topsizer->Add(m_browser, wxSizerFlags().Expand().Proportion(1));
 
     // Log backend information
@@ -92,13 +135,16 @@ PrinterWebView::PrinterWebView(wxWindow *parent, const wxString &view_name, WebV
     // fill the device page as soon as it has loaded
     m_browser->Bind(wxEVT_WEBVIEW_LOADED, [this](wxWebViewEvent &e) {
         if (m_ff_active)
-            CallAfter([this]() { poll_flashforge(); });
+            CallAfter([this]() { poll_flashforge(); send_camera_state(); });
         e.Skip();
     });
 
     m_ff_busy = std::make_shared<std::atomic<bool>>(false);
     m_ff_timer.SetOwner(this);
     Bind(wxEVT_TIMER, [this](wxTimerEvent&) { poll_flashforge(); }, m_ff_timer.GetId());
+    m_cam_busy = std::make_shared<std::atomic<bool>>(false);
+    m_cam_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) { poll_camera(); }, m_cam_timer.GetId());
 
  }
 
@@ -106,6 +152,8 @@ PrinterWebView::~PrinterWebView()
 {
     BOOST_LOG_TRIVIAL(info) << "Start";
     m_ff_timer.Stop();
+    m_cam_timer.Stop(); // the U1 turns its camera off by itself; no network calls while closing
+    ++m_cam_gen;
     SetEvtHandlerEnabled(false);
 
     BOOST_LOG_TRIVIAL(info) << "End";
@@ -181,45 +229,470 @@ std::string PrinterWebView::theme_params()
     return p;
 }
 
+std::string PrinterWebView::page_params() const
+{
+    std::string p = "&name=" + qenc(m_ff_name);
+    if (!m_ff_picture.empty()) p += "&pimg=" + qenc(m_ff_picture);
+    return p + theme_params();
+}
+
 static wxString device_page(const std::string &params)
 {
-    return from_u8("file://" + resources_dir() + "/web/flashforge/device.html?" + params + PrinterWebView::theme_params());
+    return from_u8("file://" + resources_dir() + "/web/flashforge/device.html?" + params);
 }
 
 void PrinterWebView::start_flashforge(const std::string& ip, const std::string& serial, const std::string& check_code)
 {
+    stop_camera();
+    show_webui_bar(false);
     m_ff_kind = "ff";
     m_ff_ip = ip; m_ff_serial = serial; m_ff_code = check_code; m_ff_dev.clear();
     m_ff_active = true;
-    load_url(device_page("kind=ff&ip=" + qenc(ip) + "&name=" + qenc(m_ff_name)));
+    load_url(device_page("kind=ff&ip=" + qenc(ip) + page_params()));
     m_ff_timer.Start(2500);
 }
 
 void PrinterWebView::start_klipper(const std::string& host)
 {
+    show_webui_bar(false);
     m_ff_kind = "kl";
     m_ff_ip = host; m_ff_serial.clear(); m_ff_code.clear(); m_ff_dev.clear();
     m_ff_active = true;
-    load_url(device_page("kind=kl&ip=" + qenc(FlashforgeHost::ip_of(host)) + "&name=" + qenc(m_ff_name)));
+    load_url(device_page("kind=kl&ip=" + qenc(FlashforgeHost::ip_of(host)) + page_params()));
     m_ff_timer.Start(2500);
+    start_camera();
 }
 
 void PrinterWebView::start_ffcloud(const std::string& dev_id, const std::string& serial)
 {
+    stop_camera();
+    show_webui_bar(false);
     m_ff_kind = "ffcloud";
     m_ff_ip.clear(); m_ff_serial = serial; m_ff_code.clear(); m_ff_dev = dev_id;
     m_ff_active = true;
     FlashforgeCloud::inst().load_saved_session();
-    load_url(device_page("kind=ff&cloud=1&name=" + qenc(m_ff_name)));
+    load_url(device_page("kind=ff&cloud=1" + page_params()));
     m_ff_timer.Start(4000); // the cloud is slower than the local network
 }
 
 void PrinterWebView::stop_flashforge()
 {
     m_ff_timer.Stop();
+    stop_camera();
+    show_webui_bar(false);
     m_ff_active = false;
     m_ff_ip.clear();
     m_ff_dev.clear();
+}
+
+void PrinterWebView::show_webui_bar(bool show)
+{
+    if (m_webui_bar == nullptr || m_webui_bar->IsShown() == show) return;
+    m_webui_bar->Show(show);
+    Layout();
+}
+
+// ---------- the printer's camera ----------
+namespace {
+
+struct FusionCam
+{
+    std::string mode;   // "stream" (an MJPEG address the page shows itself), "frames" (pictures fetched here), "none"
+    std::string url, pw, salt;
+    int         iterations{0};
+    bool        monitor{false};
+};
+
+long long now_seconds() { return (long long) std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+bool is_picture(const std::string &b)
+{
+    return (b.size() > 3 && (unsigned char) b[0] == 0xFF && (unsigned char) b[1] == 0xD8 && (unsigned char) b[2] == 0xFF) ||
+           (b.size() > 8 && (unsigned char) b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G');
+}
+
+std::string base64(const std::string &in)
+{
+    static const char *t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    size_t i = 0;
+    for (; i + 2 < in.size(); i += 3) {
+        const unsigned n = ((unsigned char) in[i] << 16) | ((unsigned char) in[i + 1] << 8) | (unsigned char) in[i + 2];
+        out += t[(n >> 18) & 63]; out += t[(n >> 12) & 63]; out += t[(n >> 6) & 63]; out += t[n & 63];
+    }
+    if (i + 1 == in.size()) {
+        const unsigned n = (unsigned char) in[i] << 16;
+        out += t[(n >> 18) & 63]; out += t[(n >> 12) & 63]; out += "==";
+    } else if (i + 2 == in.size()) {
+        const unsigned n = ((unsigned char) in[i] << 16) | ((unsigned char) in[i + 1] << 8);
+        out += t[(n >> 18) & 63]; out += t[(n >> 12) & 63]; out += t[(n >> 6) & 63]; out += '=';
+    }
+    return out;
+}
+
+std::string data_url(const std::string &picture)
+{
+    const bool png = picture.size() > 3 && (unsigned char) picture[0] == 0x89;
+    return std::string(png ? "data:image/png;base64," : "data:image/jpeg;base64,") + base64(picture);
+}
+
+std::string json_str(const std::string &s)
+{
+    std::string o = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += c; }
+        else if ((unsigned char) c >= 0x20) o += c;
+    }
+    return o + "\"";
+}
+
+// "a b/c d.png" -> "a%20b/c%20d.png"
+std::string path_enc(const std::string &path)
+{
+    std::string o, part;
+    for (char c : path) {
+        if (c == '/') { o += qenc(part) + "/"; part.clear(); }
+        else part += c;
+    }
+    return o + qenc(part);
+}
+
+bool http_get(const std::string &url, std::string &body, int timeout = 8)
+{
+    bool ok = false;
+    auto http = Http::get(url);
+    http.header("Cache-Control", "no-cache").timeout_connect(std::min(timeout, 4)).timeout_max(timeout)
+        .on_complete([&](std::string b, unsigned) { body = std::move(b); ok = true; })
+        .on_error([&](std::string, std::string, unsigned) {})
+        .perform_sync();
+    return ok;
+}
+
+bool http_post_json(const std::string &url, const std::string &json, std::string &body, int timeout = 8)
+{
+    bool ok = false;
+    auto http = Http::post(url);
+    http.header("Content-Type", "application/json").set_post_body(json).timeout_connect(std::min(timeout, 4)).timeout_max(timeout)
+        .on_complete([&](std::string b, unsigned) { body = std::move(b); ok = true; })
+        .on_error([&](std::string, std::string, unsigned) {})
+        .perform_sync();
+    return ok;
+}
+
+std::string no_null(const std::string &v) { return v == "null" ? std::string() : v; }
+
+// Moonraker's camera list (Klipper printers with a webcam set up, the U1's extended firmware)
+bool moonraker_webcam(const std::string &base, const std::string &ip, FusionCam &cam)
+{
+    std::string body;
+    if (!http_get(base + "/server/webcams/list", body)) return false;
+    try {
+        pt::ptree t;
+        std::stringstream ss(body);
+        pt::read_json(ss, t);
+        auto list = t.get_child_optional("result.webcams");
+        if (!list) return false;
+        auto absolute = [&ip](const std::string &u) {
+            if (u.empty() || boost::istarts_with(u, "http://") || boost::istarts_with(u, "https://")) return u;
+            return "http://" + ip + (u[0] == '/' ? "" : "/") + u; // the web server's port, not Moonraker's
+        };
+        for (const auto &w : *list) {
+            const pt::ptree &c = w.second;
+            if (c.get<std::string>("enabled", "true") == "false") continue;
+            const std::string service  = c.get<std::string>("service", "");
+            const std::string stream   = no_null(c.get<std::string>("stream_url", ""));
+            const std::string snapshot = no_null(c.get<std::string>("snapshot_url", ""));
+            if (boost::istarts_with(service, "mjpegstreamer") && service != "mjpegstreamer-adaptive" && !stream.empty()) {
+                cam.mode = "stream"; cam.url = absolute(stream);
+                return true;
+            }
+            if (!snapshot.empty()) {
+                cam.mode = "frames"; cam.url = absolute(snapshot);
+                return true;
+            }
+            if (!stream.empty() && service.find("webrtc") == std::string::npos) {
+                cam.mode = "stream"; cam.url = absolute(stream);
+                return true;
+            }
+        }
+    } catch (...) {}
+    return false;
+}
+
+// The Snapmaker U1's own camera: turned on with camera.start_monitor, then a picture at /server/files/camera/...
+bool snapmaker_monitor(const std::string &base, const std::string &ip, FusionCam &cam)
+{
+    static std::atomic<int> rpc_id{1};
+    const std::string params = "{\"domain\":\"lan\",\"interval\":0,\"expect_pw\":true}";
+    const std::string moon   = "http://" + ip + ":7125";
+    struct Try { std::string url; bool rpc; };
+    std::vector<Try> tries = {{base + "/server/jsonrpc", true}, {base + "/camera/start_monitor", false}};
+    if (base != moon) {
+        tries.push_back({moon + "/server/jsonrpc", true});
+        tries.push_back({moon + "/camera/start_monitor", false});
+    }
+    for (const Try &t : tries) {
+        std::string body;
+        const std::string req = t.rpc ? "{\"jsonrpc\":\"2.0\",\"method\":\"camera.start_monitor\",\"params\":" + params + ",\"id\":" +
+                                            std::to_string(rpc_id++) + "}" : params;
+        if (!http_post_json(t.url, req, body)) continue;
+        try {
+            pt::ptree tree;
+            std::stringstream ss(body);
+            pt::read_json(ss, tree);
+            auto r = tree.get_child_optional("result");
+            if (!r || r->get<std::string>("state", "") != "success") continue;
+            std::string url = no_null(r->get<std::string>("url", ""));
+            if (url.empty()) continue;
+            if (!boost::istarts_with(url, "http://") && !boost::istarts_with(url, "https://")) {
+                if (url[0] != '/') url = "/" + url;
+                url = "http://" + ip + (boost::starts_with(url, "/server/") ? "" : "/server") + url;
+            }
+            cam.mode       = "frames";
+            cam.url        = url;
+            cam.monitor    = true;
+            cam.pw         = no_null(r->get<std::string>("pw", ""));
+            cam.salt       = no_null(r->get<std::string>("salt", ""));
+            cam.iterations = r->get<int>("iterations", 0);
+            return true;
+        } catch (...) {}
+    }
+    return false;
+}
+
+void snapmaker_monitor_stop(const std::string &base, const std::string &ip)
+{
+    std::string body;
+    if (!http_post_json(base + "/server/jsonrpc", "{\"jsonrpc\":\"2.0\",\"method\":\"camera.stop_monitor\",\"params\":{\"domain\":\"lan\"},\"id\":1}", body, 4) ||
+        body.find("\"result\"") == std::string::npos)
+        http_post_json("http://" + ip + ":7125/camera/stop_monitor", "{\"domain\":\"lan\"}", body, 4);
+}
+
+// The U1 may send its pictures encrypted (as Snapmaker's app expects): AES-256-CBC after a 16-byte header, with the
+// key and IV from PBKDF2-HMAC-SHA256 of the password and salt the printer gave out.
+bool snapmaker_decrypt(const std::string &data, const std::string &pw, const std::string &salt_hex, int iterations, std::string &out)
+{
+    if (data.size() <= 16 || pw.empty() || salt_hex.empty() || iterations <= 0) return false;
+    static std::mutex                                  key_mutex;
+    static std::map<std::string, std::vector<unsigned char>> keys;
+    std::vector<unsigned char> kiv;
+    const std::string id = pw + "|" + salt_hex + "|" + std::to_string(iterations);
+    {
+        std::lock_guard<std::mutex> lock(key_mutex);
+        auto it = keys.find(id);
+        if (it != keys.end()) kiv = it->second;
+    }
+    if (kiv.empty()) {
+        std::string hex;
+        for (char c : salt_hex) if (isxdigit((unsigned char) c)) hex += c;
+        if (boost::istarts_with(salt_hex, "0x")) hex = hex.substr(1); // the "0" of "0x" was kept above, the "x" wasn't
+        if (hex.size() % 2) hex = "0" + hex;
+        std::vector<unsigned char> salt;
+        for (size_t i = 0; i + 1 < hex.size(); i += 2) salt.push_back((unsigned char) std::stoi(hex.substr(i, 2), nullptr, 16));
+        kiv.resize(48);
+        if (PKCS5_PBKDF2_HMAC(pw.data(), (int) pw.size(), salt.data(), (int) salt.size(), iterations, EVP_sha256(), 48, kiv.data()) != 1)
+            return false;
+        std::lock_guard<std::mutex> lock(key_mutex);
+        if (keys.size() > 8) keys.clear();
+        keys[id] = kiv;
+    }
+    const int len = (int) ((data.size() - 16) / 16 * 16);
+    if (len <= 0) return false;
+    out.assign((size_t) len + 32, '\0');
+    int n1 = 0, n2 = 0;
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (ctx == nullptr) return false;
+    const bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), nullptr, kiv.data(), kiv.data() + 32) == 1 &&
+                    EVP_CIPHER_CTX_set_padding(ctx, 0) == 1 &&
+                    EVP_DecryptUpdate(ctx, (unsigned char *) &out[0], &n1, (const unsigned char *) data.data() + 16, len) == 1 &&
+                    EVP_DecryptFinal_ex(ctx, (unsigned char *) &out[0] + n1, &n2) == 1;
+    EVP_CIPHER_CTX_free(ctx);
+    if (!ok) return false;
+    out.resize((size_t) (n1 + n2));
+    if (!out.empty()) { // PKCS#7 padding
+        const unsigned char pad = (unsigned char) out.back();
+        if (pad > 0 && pad <= 16 && pad <= out.size()) {
+            bool valid = true;
+            for (size_t i = out.size() - pad; i < out.size(); ++i)
+                if ((unsigned char) out[i] != pad) { valid = false; break; }
+            if (valid) out.resize(out.size() - pad);
+        }
+    }
+    return is_picture(out);
+}
+
+bool fetch_frame(const FusionCam &cam, std::string &picture)
+{
+    static std::atomic<unsigned> counter{0};
+    const std::string url = cam.url + (cam.url.find('?') == std::string::npos ? "?" : "&") + "_nocache=" +
+                            std::to_string((long long) std::time(nullptr)) + "_" + std::to_string(counter++);
+    std::string body;
+    if (!http_get(url, body, 6) || body.size() < 4) return false;
+    if (is_picture(body)) { picture = std::move(body); return true; }
+    std::string out;
+    if (snapmaker_decrypt(body, cam.pw, cam.salt, cam.iterations, out)) { picture = std::move(out); return true; }
+    return false;
+}
+
+// ---------- the picture of the file being printed ----------
+// Klipper (Moonraker): the file's metadata lists its thumbnails, kept next to it in .thumbs/
+std::string klipper_thumbnail(const std::string &host, const std::string &file)
+{
+    const std::string base = kl_base_url(host);
+    std::string body;
+    if (file.empty() || !http_get(base + "/server/files/metadata?filename=" + qenc(file), body)) return "";
+    try {
+        pt::ptree t;
+        std::stringstream ss(body);
+        pt::read_json(ss, t);
+        auto list = t.get_child_optional("result.thumbnails");
+        if (!list) return "";
+        std::string best;
+        int         best_w = -1;
+        for (const auto &c : *list) {
+            const int         w   = c.second.get<int>("width", 0);
+            const std::string rel = no_null(c.second.get<std::string>("relative_path", ""));
+            if (rel.empty()) continue;
+            // the biggest one up to 400 px wide (else the smallest of the bigger ones)
+            if (best_w < 0 || (w <= 400 && (w > best_w || best_w > 400)) || (best_w > 400 && w < best_w)) { best = rel; best_w = w; }
+        }
+        if (best.empty()) return "";
+        const size_t      slash = file.rfind('/');
+        const std::string dir   = slash == std::string::npos ? std::string() : file.substr(0, slash + 1);
+        std::string png;
+        if (!http_get(base + "/server/files/gcodes/" + path_enc(dir + best), png) || !is_picture(png)) return "";
+        return data_url(png);
+    } catch (...) {
+        return "";
+    }
+}
+
+// Flashforge (local network): /gcodeThumb gives the file's picture as base64
+std::string flashforge_thumbnail(const std::string &host, const std::string &serial, const std::string &code, const std::string &file)
+{
+    if (file.empty() || serial.empty() || code.empty()) return "";
+    std::string body;
+    const std::string req = "{\"serialNumber\":" + json_str(serial) + ",\"checkCode\":" + json_str(code) + ",\"fileName\":" + json_str(file) + "}";
+    if (!http_post_json("http://" + FlashforgeHost::ip_of(host) + ":8898/gcodeThumb", req, body)) return "";
+    try {
+        pt::ptree t;
+        std::stringstream ss(body);
+        pt::read_json(ss, t);
+        if (t.get<int>("code", -1) != 0) return "";
+        std::string img;
+        for (char c : t.get<std::string>("imageData", ""))
+            if (isalnum((unsigned char) c) || c == '+' || c == '/' || c == '=') img += c;
+        if (img.size() < 16) return "";
+        return "data:image/png;base64," + img;
+    } catch (...) {
+        return "";
+    }
+}
+
+} // namespace
+
+void PrinterWebView::send_camera_state()
+{
+    if (!m_ff_active) return;
+    if (m_ff_kind != "kl") return; // Flashforge printers: the page shows the camera from the printer's details
+    if (m_cam_mode == "stream")
+        run_js("window.fusionCamera && window.fusionCamera({mode:'stream',url:" + ff_js_string(from_u8(m_cam_url)) + "})");
+    else if (m_cam_mode == "frames")
+        run_js("window.fusionCamera && window.fusionCamera({mode:'frames'})");
+    else if (m_cam_mode == "none")
+        run_js("window.fusionCamera && window.fusionCamera({mode:'none'})");
+    else
+        run_js("window.fusionCamera && window.fusionCamera({mode:'looking'})");
+}
+
+void PrinterWebView::start_camera()
+{
+    stop_camera();
+    const int         gen  = ++m_cam_gen;
+    const std::string base = kl_base_url(m_ff_ip), ip = FlashforgeHost::ip_of(m_ff_ip);
+    m_cam_base = base;
+    m_cam_ip   = ip;
+    wxWeakRef<PrinterWebView> self(this);
+    std::thread([self, gen, base, ip]() {
+        FusionCam cam;
+        if (!moonraker_webcam(base, ip, cam) && !snapmaker_monitor(base, ip, cam))
+            cam.mode = "none";
+        wxTheApp->CallAfter([self, gen, cam]() {
+            if (!self || gen != self->m_cam_gen) return;
+            self->m_cam_mode       = cam.mode;
+            self->m_cam_url        = cam.url;
+            self->m_cam_pw         = cam.pw;
+            self->m_cam_salt       = cam.salt;
+            self->m_cam_iterations = cam.iterations;
+            self->m_cam_monitor    = cam.monitor;
+            self->m_cam_started    = now_seconds();
+            self->m_cam_fails      = 0;
+            self->send_camera_state();
+            if (cam.mode == "frames") {
+                self->m_cam_timer.Start(1000);
+                self->poll_camera();
+            }
+        });
+    }).detach();
+}
+
+void PrinterWebView::stop_camera()
+{
+    m_cam_timer.Stop();
+    ++m_cam_gen;
+    if (m_cam_monitor && !m_cam_base.empty()) {
+        const std::string base = m_cam_base, ip = m_cam_ip;
+        std::thread([base, ip]() { snapmaker_monitor_stop(base, ip); }).detach();
+    }
+    m_cam_mode.clear();
+    m_cam_url.clear();
+    m_cam_pw.clear();
+    m_cam_salt.clear();
+    m_cam_iterations = 0;
+    m_cam_monitor    = false;
+    m_cam_fails      = 0;
+}
+
+void PrinterWebView::poll_camera()
+{
+    if (m_cam_mode != "frames" || m_browser == nullptr || !IsShownOnScreen()) return;
+    if (m_cam_busy->exchange(true)) return; // the last picture is still on its way
+    FusionCam cam;
+    cam.mode = m_cam_mode; cam.url = m_cam_url; cam.pw = m_cam_pw; cam.salt = m_cam_salt;
+    cam.iterations = m_cam_iterations; cam.monitor = m_cam_monitor;
+    // the U1 turns its camera off again unless it's asked to keep it on
+    const bool        refresh = m_cam_monitor && now_seconds() - m_cam_started > 45;
+    const int         gen     = m_cam_gen;
+    const std::string base = m_cam_base, ip = m_cam_ip;
+    std::shared_ptr<std::atomic<bool>> busy = m_cam_busy;
+    wxWeakRef<PrinterWebView> self(this);
+    std::thread([self, busy, gen, cam, refresh, base, ip]() {
+        FusionCam use = cam;
+        bool refreshed = false;
+        if (refresh) {
+            FusionCam fresh;
+            if (snapmaker_monitor(base, ip, fresh)) { use = fresh; refreshed = true; }
+        }
+        std::string picture;
+        const bool ok = fetch_frame(use, picture);
+        std::string script = ok ? "window.fusionFrame && window.fusionFrame('" + data_url(picture) + "')" : std::string();
+        wxTheApp->CallAfter([self, busy, gen, use, refresh, refreshed, ok, script]() {
+            busy->store(false);
+            if (!self || gen != self->m_cam_gen) return;
+            if (refreshed) {
+                self->m_cam_url = use.url; self->m_cam_pw = use.pw; self->m_cam_salt = use.salt; self->m_cam_iterations = use.iterations;
+            }
+            if (refresh) self->m_cam_started = now_seconds(); // tried; the next try in 45 s
+            if (ok) {
+                self->m_cam_fails = 0;
+                self->run_js(script);
+            } else if (++self->m_cam_fails == 6) {
+                self->run_js("window.fusionCamera && window.fusionCamera({mode:'none',reason:'nopicture'})");
+                self->m_cam_started = 0; // ask the printer to turn the camera on again
+            }
+        });
+    }).detach();
 }
 
 void PrinterWebView::run_js(const std::string &script)
@@ -334,6 +807,18 @@ void PrinterWebView::on_fusion_message(const std::string &json)
                 }
             }
             reply("window.fusionCtrlDone && window.fusionCtrlDone(" + js_bool(ok) + "," + ff_js_string(err) + ")");
+        }).detach();
+        return;
+    }
+    if (cmd == "fusion_thumb") {
+        // the picture of the file being printed, as a data: address (the page can't reach the printer itself)
+        const std::string file = msg.get<std::string>("file", "");
+        const std::string kind = m_ff_kind, host = m_ff_ip, serial = m_ff_serial, code = m_ff_code;
+        std::thread([reply, kind, host, serial, code, file]() {
+            std::string url;
+            if (kind == "kl") url = klipper_thumbnail(host, file);
+            else if (kind == "ff") url = flashforge_thumbnail(host, serial, code, file);
+            reply("window.fusionThumb && window.fusionThumb(" + js_u8(file) + "," + js_u8(url) + ")");
         }).detach();
         return;
     }
@@ -520,7 +1005,12 @@ void PrinterWebView::on_fusion_message(const std::string &json)
         if (!m_ff_ip.empty()) {
             const std::string host = m_ff_ip;
             stop_flashforge();
-            load_url(from_u8(kl_base_url(host)));
+            // the printer's own page, with a bar above it to come back
+            m_webui_url = from_u8(kl_base_url(host));
+            if (m_webui_label)
+                m_webui_label->SetLabel(wxString::Format(_L("%s's own page  •  %s"), from_u8(m_ff_name), m_webui_url));
+            show_webui_bar(true);
+            load_url(m_webui_url);
         }
         return;
     }

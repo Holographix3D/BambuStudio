@@ -375,6 +375,13 @@ public:
     {
         UnsubscribeProcessFailed();
         UnsubscribeContextMenu();
+        UnsubscribeNewWindow();
+        if (m_downloadsSubscribed && m_downloadsToken.value != 0) {
+            Microsoft::WRL::ComPtr<ICoreWebView2_4> webView2_4;
+            if (ICoreWebView2 *webView2 = (ICoreWebView2 *) GetNativeBackend())
+                if (SUCCEEDED(webView2->QueryInterface(IID_PPV_ARGS(&webView2_4))) && webView2_4)
+                    webView2_4->remove_DownloadStarting(m_downloadsToken);
+        }
     }
 
     // WebView2 snapshots ICoreWebView2Settings when a top-level navigation starts
@@ -387,6 +394,29 @@ public:
     // in the settings so the event keeps being raised.
     // F12 / Ctrl+Shift+I still follow the snapshot: intercepting them needs
     // ICoreWebView2Controller::AcceleratorKeyPressed, and wx keeps the controller private.
+    // Solar3D Fusion: sign-in windows a page opens (window.open with a size, or an empty page it fills in later)
+    // open as WebView2's own pop-up windows, which keep window.opener, so the sign-in can report back.
+    void FusionAllowPopups(bool allow)
+    {
+        m_fusionPopups = allow;
+        EnsureNewWindowSubscribed();
+    }
+    // Solar3D Fusion: downloads the owner wants (models) go where it says, without WebView2's download pop-up
+    void FusionWatchDownloads(std::function<wxString(const wxString &)> redirect, std::function<void(const wxString &, bool)> done)
+    {
+        m_fusionRedirect = std::move(redirect);
+        m_fusionDone     = std::move(done);
+        EnsureDownloadsSubscribed();
+    }
+
+    bool FusionTookPopup(const wxString &url)
+    {
+        if (m_fusionLastPopup.empty() && !m_fusionPopupPending) return false;
+        const bool took = m_fusionPopupPending && (url.empty() || url == m_fusionLastPopup || url == "about:blank");
+        m_fusionPopupPending = false;
+        return took;
+    }
+
     void ApplyDevTools(bool enable)
     {
         EnableAccessToDevTools(enable);
@@ -485,6 +515,8 @@ public:
         // property flushes below are here for exactly the same reason.
         thiz->EnsureProcessFailedSubscribed();
         thiz->EnsureContextMenuSubscribed();
+        if (m_fusionPopups) thiz->EnsureNewWindowSubscribed();
+        if (m_fusionRedirect) thiz->EnsureDownloadsSubscribed();
         if (!pendingUserAgent.empty()) {
             auto userAgent = std::move(thiz->pendingUserAgent);
             thiz->pendingUserAgent.clear();
@@ -724,6 +756,129 @@ private:
         Fallback, // runtime lacks ICoreWebView2_11; settings only, applied from the next navigation
     };
 
+    static bool FusionIsSignInUrl(const wxString &url)
+    {
+        const wxString u = url.Lower();
+        static const char *hints[] = {"accounts.google.", "appleid.apple.", "facebook.com/login", "facebook.com/dialog", "login.microsoftonline.",
+                                      "github.com/login", "discord.com/oauth", "/oauth", "/authorize", "/sign-in", "/signin", "/login", "/auth/"};
+        for (const char *h : hints)
+            if (u.Contains(h)) return true;
+        return false;
+    }
+
+    HRESULT OnFusionNewWindow(ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *args)
+    {
+        if (!m_fusionPopups || args == nullptr)
+            return S_OK;
+        wxString url;
+        LPWSTR   uri = nullptr;
+        if (SUCCEEDED(args->get_Uri(&uri)) && uri) {
+            url = wxString(uri);
+            CoTaskMemFree(uri);
+        }
+        bool popup = url.empty() || url == "about:blank";
+        if (!popup) {
+            Microsoft::WRL::ComPtr<ICoreWebView2WindowFeatures> features;
+            if (SUCCEEDED(args->get_WindowFeatures(&features)) && features) {
+                BOOL has_size = FALSE, has_pos = FALSE;
+                features->get_HasSize(&has_size);
+                features->get_HasPosition(&has_pos);
+                popup = has_size || has_pos;
+            }
+        }
+        if (!popup)
+            popup = FusionIsSignInUrl(url);
+        if (popup) {
+            // wx has marked it handled (and asked the page owner to load it); undo that, so WebView2 opens it itself
+            args->put_Handled(FALSE);
+            m_fusionLastPopup    = url;
+            m_fusionPopupPending = true;
+        }
+        return S_OK;
+    }
+
+    void EnsureNewWindowSubscribed()
+    {
+        if (m_newWindowSubscribed || !m_fusionPopups)
+            return;
+        ICoreWebView2 *webView2 = (ICoreWebView2 *) GetNativeBackend();
+        if (!webView2)
+            return;
+        using Microsoft::WRL::Callback;
+        HRESULT hr = webView2->add_NewWindowRequested(
+            Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+                [this](ICoreWebView2 *sender, ICoreWebView2NewWindowRequestedEventArgs *args) { return OnFusionNewWindow(sender, args); })
+                .Get(),
+            &m_newWindowToken);
+        if (SUCCEEDED(hr))
+            m_newWindowSubscribed = true;
+    }
+
+    HRESULT OnFusionDownloadStarting(ICoreWebView2 *, ICoreWebView2DownloadStartingEventArgs *args)
+    {
+        if (!m_fusionRedirect || args == nullptr)
+            return S_OK;
+        wxString suggested;
+        LPWSTR   path = nullptr;
+        if (SUCCEEDED(args->get_ResultFilePath(&path)) && path) {
+            suggested = wxString(path);
+            CoTaskMemFree(path);
+        }
+        const wxString target = m_fusionRedirect(suggested);
+        if (target.empty())
+            return S_OK; // not one of ours: WebView2's own download
+        args->put_ResultFilePath(target.wc_str());
+        args->put_Handled(TRUE);
+        Microsoft::WRL::ComPtr<ICoreWebView2DownloadOperation> op;
+        if (SUCCEEDED(args->get_DownloadOperation(&op)) && op) {
+            auto                   done = m_fusionDone;
+            EventRegistrationToken token{};
+            using Microsoft::WRL::Callback;
+            op->add_StateChanged(Callback<ICoreWebView2StateChangedEventHandler>(
+                                     [done, target](ICoreWebView2DownloadOperation *sender, IUnknown *) -> HRESULT {
+                                         COREWEBVIEW2_DOWNLOAD_STATE state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                                         if (sender && SUCCEEDED(sender->get_State(&state)) && state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS && done)
+                                             done(target, state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED);
+                                         return S_OK;
+                                     })
+                                     .Get(),
+                                 &token);
+            if (m_fusionDownloads.size() > 16) m_fusionDownloads.erase(m_fusionDownloads.begin());
+            m_fusionDownloads.push_back(op);
+        }
+        return S_OK;
+    }
+
+    void EnsureDownloadsSubscribed()
+    {
+        if (m_downloadsSubscribed || !m_fusionRedirect)
+            return;
+        ICoreWebView2 *webView2 = (ICoreWebView2 *) GetNativeBackend();
+        if (!webView2)
+            return;
+        Microsoft::WRL::ComPtr<ICoreWebView2_4> webView2_4;
+        if (FAILED(webView2->QueryInterface(IID_PPV_ARGS(&webView2_4))) || !webView2_4) {
+            m_downloadsSubscribed = true; // an old runtime: WebView2's own downloads
+            return;
+        }
+        using Microsoft::WRL::Callback;
+        if (SUCCEEDED(webView2_4->add_DownloadStarting(
+                Callback<ICoreWebView2DownloadStartingEventHandler>(
+                    [this](ICoreWebView2 *sender, ICoreWebView2DownloadStartingEventArgs *args) { return OnFusionDownloadStarting(sender, args); })
+                    .Get(),
+                &m_downloadsToken)))
+            m_downloadsSubscribed = true;
+    }
+
+    void UnsubscribeNewWindow()
+    {
+        if (!m_newWindowSubscribed)
+            return;
+        if (ICoreWebView2 *webView2 = (ICoreWebView2 *) GetNativeBackend())
+            webView2->remove_NewWindowRequested(m_newWindowToken);
+        m_newWindowSubscribed = false;
+    }
+
     void EnsureContextMenuSubscribed()
     {
         if (m_contextMenuMode != ContextMenuMode::Pending)
@@ -927,6 +1082,16 @@ private:
 
     wxString pendingUserAgent;
     COREWEBVIEW2_PREFERRED_COLOR_SCHEME pendingColorScheme = COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO;
+    bool                   m_fusionPopups{false};
+    bool                   m_fusionPopupPending{false};
+    wxString               m_fusionLastPopup;
+    bool                   m_newWindowSubscribed{false};
+    EventRegistrationToken m_newWindowToken{};
+    std::function<wxString(const wxString &)>                         m_fusionRedirect;
+    std::function<void(const wxString &, bool)>                       m_fusionDone;
+    std::vector<Microsoft::WRL::ComPtr<ICoreWebView2DownloadOperation>> m_fusionDownloads;
+    bool                   m_downloadsSubscribed{false};
+    EventRegistrationToken m_downloadsToken{};
     EventRegistrationToken m_processFailedToken{};
     bool m_processFailedSubscribed{false};
     ContextMenuMode m_contextMenuMode{ContextMenuMode::Pending};
@@ -1101,6 +1266,52 @@ static wxWebView *make_fake_webview(wxWindow *parent, const wxString &name)
 }
 
 #define BAMBU_LOCK_FILE_NAME "bambu_lockfile"
+#ifdef __WIN32__
+// the lock that keeps a second copy of the app off this copy's web data folder
+static wxFile &edge_user_data_lock_file()
+{
+    static wxFile lockFile;
+    return lockFile;
+}
+#endif
+
+// Solar3D Fusion: before a restart, so the new copy uses the same web data folder (sign-ins stay) instead of a new one
+void WebView::ReleaseUserDataLock()
+{
+#ifdef __WIN32__
+    if (edge_user_data_lock_file().IsOpened())
+        edge_user_data_lock_file().Close();
+#endif
+}
+
+void WebView::AllowPopups(wxWebView *webView, bool allow)
+{
+#ifdef __WIN32__
+    if (auto *edge = dynamic_cast<WebViewEdge *>(webView))
+        edge->FusionAllowPopups(allow);
+#endif
+}
+
+void WebView::WatchDownloads(wxWebView *webView, std::function<wxString(const wxString &)> redirect,
+                             std::function<void(const wxString &, bool)> done)
+{
+#ifdef __WIN32__
+    if (auto *edge = dynamic_cast<WebViewEdge *>(webView))
+        edge->FusionWatchDownloads(std::move(redirect), std::move(done));
+#else
+    (void) webView; (void) redirect; (void) done;
+#endif
+}
+
+bool WebView::TookPopup(wxWebView *webView, const wxString &url)
+{
+#ifdef __WIN32__
+    if (auto *edge = dynamic_cast<WebViewEdge *>(webView))
+        return edge->FusionTookPopup(url);
+#endif
+    return false;
+}
+
 wxString WebView::BuildEdgeUserDataPath()
 {
 #ifdef __WIN32__
@@ -1117,7 +1328,7 @@ wxString WebView::BuildEdgeUserDataPath()
 
         wxString bambu_lock_file = bambu_dir + "\\" BAMBU_LOCK_FILE_NAME;
 
-        static wxFile lockFile;
+        wxFile &lockFile = edge_user_data_lock_file();
         if (lockFile.Exists(bambu_lock_file)) { DeleteFileW(bambu_lock_file.wc_str()); }/*try delete previous file so that we could lock it by wxFile::write_excl*/
 
         wxLogNull suppress_log;
@@ -1623,6 +1834,51 @@ void WebView::ClearBambulabTokenCookies()
 #else
     BOOST_LOG_TRIVIAL(warning)
         << "WebView: ClearBambulabTokenCookies has no implementation for the active webview backend";
+#endif
+}
+
+// Solar3D Fusion: forgets the sign-ins (cookies) of the given sites, e.g. {"printables.com"}
+void WebView::ClearSiteCookies(const std::vector<std::string> &domains)
+{
+#if !BBL_WEBVIEW_USE_CEF && defined(__WIN32__) && wxUSE_WEBVIEW_EDGE
+    using Microsoft::WRL::ComPtr;
+    using Microsoft::WRL::Callback;
+    ICoreWebView2 *backend = nullptr;
+    for (wxWebView *webView : g_webviews)
+        if (webView && (backend = static_cast<ICoreWebView2 *>(webView->GetNativeBackend())))
+            break;
+    if (!backend) return;
+    ComPtr<ICoreWebView2_2> webView2_2;
+    if (FAILED(backend->QueryInterface(IID_PPV_ARGS(&webView2_2))) || !webView2_2) return;
+    ComPtr<ICoreWebView2CookieManager> cookieManager;
+    if (FAILED(webView2_2->get_CookieManager(&cookieManager)) || !cookieManager) return;
+    std::vector<std::wstring> wanted;
+    for (const std::string &d : domains) wanted.push_back(wxString::FromUTF8(d.c_str()).ToStdWstring());
+    cookieManager->GetCookies(
+        nullptr,
+        Callback<ICoreWebView2GetCookiesCompletedHandler>([cookieManager, wanted](HRESULT result, ICoreWebView2CookieList *list) -> HRESULT {
+            if (FAILED(result) || !list) return S_OK;
+            UINT count = 0;
+            list->get_Count(&count);
+            for (UINT i = 0; i < count; ++i) {
+                ComPtr<ICoreWebView2Cookie> cookie;
+                if (FAILED(list->GetValueAtIndex(i, &cookie)) || !cookie) continue;
+                LPWSTR domain = nullptr;
+                cookie->get_Domain(&domain);
+                if (domain) {
+                    std::wstring d(domain);
+                    for (const std::wstring &w : wanted)
+                        if (d.size() >= w.size() && d.compare(d.size() - w.size(), w.size(), w) == 0) {
+                            cookieManager->DeleteCookie(cookie.Get());
+                            break;
+                        }
+                }
+                CoTaskMemFree(domain);
+            }
+            return S_OK;
+        }).Get());
+#else
+    (void) domains;
 #endif
 }
 

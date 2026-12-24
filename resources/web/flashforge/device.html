@@ -5,26 +5,37 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Device</title>
 <style>
-  :root { --bg:#f2f3f5; --card:#ffffff; --text:#262e30; --muted:#6b6b6b; --line:#e4e6ea; --accent:#00ae42; --accent2:#e8f7ee; --warn:#ff6f00; --err:#e14747; --track:#e6e9ec; }
-  body.dark { --bg:#2d2d31; --card:#36363b; --text:#efeff0; --muted:#a6a9aa; --line:#47474d; --accent2:#24402e; --track:#4a4a50; }
+  :root { --bg:#f2f3f5; --card:#ffffff; --text:#262e30; --muted:#6b6b6b; --line:#e4e6ea; --accent:#00ae42; --accent2:#e8f7ee; --warn:#ff6f00; --err:#e14747; --track:#e6e9ec;
+          --head:#3d4148; --headface:#2a2d32; --block:#a9afb6; --hot:#ff7a2f; }
+  body.dark { --bg:#2d2d31; --card:#36363b; --text:#efeff0; --muted:#a6a9aa; --line:#47474d; --accent2:#24402e; --track:#4a4a50;
+              --head:#5b6069; --headface:#41454c; --block:#8d939a; }
   * { box-sizing:border-box; }
   html,body { margin:0; height:100%; }
   body { font-family:"HarmonyOS Sans SC","Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); font-size:13px; }
-  .top { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); }
+  .top { display:flex; align-items:center; gap:12px; padding:8px 16px; background:var(--card); border-bottom:1px solid var(--line); min-height:56px; }
+  .picon { width:40px; height:40px; object-fit:contain; flex:none; }
   .top .name { font-size:16px; font-weight:600; }
   .top .meta { color:var(--muted); font-size:12px; }
   .pill { padding:3px 10px; border-radius:11px; font-size:12px; font-weight:600; background:var(--accent2); color:var(--accent); }
   .pill.warn { background:#fff1e3; color:var(--warn); } .pill.err { background:#fdeaea; color:var(--err); } .pill.idle { background:var(--track); color:var(--muted); }
   .spacer { flex:1; }
   .lnk { color:var(--accent); cursor:pointer; font-size:12px; border:1px solid var(--accent); border-radius:12px; padding:3px 10px; background:none; }
-  .main { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:12px; padding:12px 16px; height:calc(100% - 52px); }
+  .main { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:12px; padding:12px 16px; height:calc(100% - 57px); }
   .left { display:flex; flex-direction:column; gap:12px; min-height:0; }
   .card { background:var(--card); border-radius:8px; border:1px solid var(--line); }
-  .cam { position:relative; flex:1; min-height:220px; overflow:hidden; display:flex; align-items:center; justify-content:center; background:#1b1b1d; }
-  .cam img { width:100%; height:100%; object-fit:contain; }
-  .cam .none { color:#9a9a9a; position:absolute; text-align:center; }
+  .cam { position:relative; flex:1; min-height:240px; overflow:hidden; display:flex; align-items:center; justify-content:center; background:#1b1b1d; }
+  .cam img { width:100%; height:100%; object-fit:contain; display:none; }
+  .cam img.ok { display:block; }
+  .cam .none { color:#a8a8ab; position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; padding:20px; }
+  .cam .none svg { width:64px; height:64px; opacity:.75; }
+  .cam .none .t1 { font-size:17px; font-weight:600; color:#d4d4d6; }
+  .cam .none .t2 { font-size:12px; max-width:380px; line-height:1.45; }
   .job { padding:14px 16px; display:flex; gap:16px; align-items:center; }
-  .thumb { width:72px; height:72px; border-radius:6px; background:var(--track); flex:none; object-fit:cover; }
+  .thumb { width:76px; height:76px; border-radius:8px; background:var(--bg); flex:none; position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; }
+  .thumb img { width:100%; height:100%; object-fit:contain; display:none; position:absolute; inset:0; }
+  .thumb img.ok { display:block; }
+  .thumb svg { width:36px; height:36px; opacity:.45; }
+  .thumb.has svg { display:none; }
   .jobinfo { flex:1; min-width:0; }
   .file { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .bar { height:6px; border-radius:3px; background:var(--track); margin:9px 0 7px; overflow:hidden; }
@@ -40,13 +51,23 @@
   .sec h3 { margin:0 0 10px; font-size:13px; font-weight:600; }
   .temps { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .t { background:var(--bg); border-radius:6px; padding:9px 10px; }
-  .t .l { color:var(--muted); font-size:11px; } .t .v { font-size:18px; font-weight:600; margin-top:2px; } .t .g { color:var(--muted); font-size:11px; }
+  .t .l { color:var(--muted); font-size:11px; }
+  .t .v { font-size:18px; font-weight:600; margin-top:2px; white-space:nowrap; }
+  .t .v .tg { font-size:13px; font-weight:500; color:var(--muted); }
+  .t.heat .v .tg { color:var(--hot); }
   .slots { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
   .slot { text-align:center; }
   .spool { width:44px; height:44px; border-radius:50%; margin:0 auto 5px; border:3px solid var(--line); position:relative; }
   .spool::after { content:""; position:absolute; inset:13px; border-radius:50%; background:var(--card); }
   .slot.active .spool { border-color:var(--accent); }
-  .slot .n { font-size:11px; color:var(--muted); } .slot .m { font-size:12px; font-weight:600; }
+  .slot .n { font-size:11px; color:var(--muted); } .slot .m { font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .heads { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+  .head { text-align:center; border-radius:8px; padding:6px 2px 7px; border:1px solid transparent; }
+  .head.active { border-color:var(--accent); background:var(--accent2); }
+  .head svg { width:58px; height:72px; display:block; margin:0 auto 4px; }
+  .head .m { font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .head .n { font-size:11px; color:var(--muted); }
+  .head.active .n { color:var(--accent); font-weight:600; }
   .toggle { display:flex; justify-content:space-between; align-items:center; padding:6px 0; }
   .sw { width:38px; height:22px; border-radius:11px; background:var(--track); position:relative; cursor:pointer; border:none; }
   .sw::after { content:""; position:absolute; width:18px; height:18px; border-radius:50%; background:#fff; top:2px; left:2px; transition:left .2s; }
@@ -57,6 +78,7 @@
 </head>
 <body>
 <div class="top">
+  <img class="picon hide" id="picon" alt="">
   <div>
     <div class="name" id="name">Printer</div>
     <div class="meta" id="meta"></div>
@@ -69,9 +91,25 @@
 <div class="err" id="err"></div>
 <div class="main">
   <div class="left">
-    <div class="card cam"><img id="cam" alt=""><div class="none" id="camnone">No camera picture yet</div></div>
+    <div class="card cam">
+      <img id="cam" alt="">
+      <div class="none" id="camnone">
+        <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 20h9l4-6h18l4 6h9a3 3 0 0 1 3 3v25a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3V23a3 3 0 0 1 3-3z"/>
+          <circle cx="32" cy="35" r="9"/>
+          <path id="camslash" d="M8 8l48 48"/>
+        </svg>
+        <div class="t1" id="camt1">Looking for the camera…</div>
+        <div class="t2" id="camt2"></div>
+      </div>
+    </div>
     <div class="card job">
-      <img class="thumb" id="thumb" alt="">
+      <div class="thumb" id="thumbbox">
+        <img id="thumb" alt="">
+        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round">
+          <path d="M24 5l17 9.5v19L24 43 7 33.5v-19z"/><path d="M7 14.5L24 24l17-9.5M24 24v19"/>
+        </svg>
+      </div>
       <div class="jobinfo">
         <div class="file" id="file">Nothing printing</div>
         <div class="bar"><div id="bar"></div></div>
@@ -100,9 +138,16 @@
   </div>
 </div>
 <script>
-var q = new URLSearchParams(location.search), kind = q.get('kind') || 'ff', ip = q.get('ip') || '', paused = false, lightOn = false, camSet = false;
+var q = new URLSearchParams(location.search), kind = q.get('kind') || 'ff', ip = q.get('ip') || '', paused = false, lightOn = false;
 if (q.get('dark') === '1') document.body.classList.add('dark');
-if (q.get('accent')) document.documentElement.style.setProperty('--accent', '#' + q.get('accent'));
+if (q.get('accent')) {
+  var acc = '#' + q.get('accent'), dark = q.get('dark') === '1';
+  document.documentElement.style.setProperty('--accent', acc);
+  // the soft background for "in use" and status pills, from the same colour
+  var a = parseInt(acc.substring(1), 16), base = dark ? [0x36,0x36,0x3b] : [255,255,255], t = dark ? 0.72 : 0.86;
+  var mixed = [(a >> 16) & 255, (a >> 8) & 255, a & 255].map(function(c, i){ return Math.round(c + (base[i] - c) * t); });
+  document.body.style.setProperty('--accent2', 'rgb(' + mixed.join(',') + ')');
+}
 var cloud = q.get('cloud') === '1';
 function $(id){ return document.getElementById(id); }
 function send(o){ var m = JSON.stringify(o); try { window.wx.postMessage(m); } catch(e){ try { window.webkit.messageHandlers.wx.postMessage(m); } catch(e2){} } }
@@ -110,13 +155,59 @@ function ctrl(a){ send({command:'fusion_ctrl', action:a}); }
 function confirmStop(){ return window.confirm ? confirm('Stop this print?') : true; }
 window.fusionCtrlDone = function(ok, msg){ if (!ok && msg) showErr(msg); };
 function pick(o, keys, d){ for (var i=0;i<keys.length;i++){ var v=o?o[keys[i]]:undefined; if (v!==undefined && v!==null && v!=='') return v; } return d; }
-function temp(v){ return (v===undefined||v===null||isNaN(+v)) ? '--' : Math.round(+v) + '°'; }
+function num(v){ return (v===undefined||v===null||v===''||isNaN(+v)) ? null : +v; }
+function deg(v){ v = num(v); return v===null ? '--' : Math.round(v) + '°'; }
 function dur(s){ if (s===null||s===undefined||isNaN(+s)) return '--'; s=Math.max(0,Math.round(+s)); var h=Math.floor(s/3600), m=Math.floor(s%3600/60); return h? h+'h '+m+'m' : m+'m'; }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
 function showErr(m){ var e=$('err'); e.textContent=m; e.style.display='block'; }
 function hideErr(){ $('err').style.display='none'; }
 function setState(text, cls){ var s=$('state'); s.textContent=text; s.className='pill '+(cls||''); }
-function setCam(url){ if (camSet || !url) return; camSet = true; var img=$('cam'); img.onload=function(){ $('camnone').style.display='none'; }; img.onerror=function(){ $('camnone').textContent='No camera found'; }; img.src=url; }
-function tempCard(label, cur, target){ return '<div class="t"><div class="l">'+label+'</div><div class="v">'+temp(cur)+'</div><div class="g">'+(target? 'target '+temp(target) : '&nbsp;')+'</div></div>'; }
+
+// the printer's picture next to its name, as on the Prepare tab
+(function(){ var p = q.get('pimg'); if (!p) return; var i = $('picon'); i.onload = function(){ i.classList.remove('hide'); }; i.onerror = function(){ i.classList.add('hide'); }; i.src = '../../images/' + p; })();
+$('name').textContent = q.get('name') || (kind === 'kl' ? 'Klipper printer' : 'Flashforge printer');
+
+// ---- camera: hidden until a picture has loaded, so no broken-picture icon ----
+var camStream = '', camGotFrame = false;
+function camNone(title, text, slash){ var img=$('cam'); img.classList.remove('ok'); $('camnone').style.display='flex'; $('camt1').textContent=title; $('camt2').textContent=text||''; $('camslash').style.display = slash===false ? 'none' : ''; }
+function camShow(){ $('cam').classList.add('ok'); $('camnone').style.display='none'; }
+function camStreamUrl(url){
+  if (!url || url === camStream) return; camStream = url;
+  var img=$('cam'); img.onload=camShow;
+  img.onerror=function(){ camStream=''; camNone('No camera found', 'The printer didn\'t send a camera picture. Check that its camera is on.'); };
+  img.src=url;
+}
+window.fusionCamera = function(c){
+  c = c || {};
+  if (c.mode === 'stream') camStreamUrl(c.url);
+  else if (c.mode === 'frames') { if (!camGotFrame) camNone('Starting the camera…', '', false); }
+  else if (c.mode === 'looking') { if (!camGotFrame) camNone('Looking for the camera…', '', false); }
+  else { camGotFrame = false; camNone('No camera found', c.reason === 'nopicture' ? 'The camera is on, but no picture came through yet.' : 'This printer has no camera Fusion can show, or it is turned off.'); }
+};
+window.fusionFrame = function(src){ var img=$('cam'); img.onload=function(){ camGotFrame = true; camShow(); }; img.onerror=null; img.src=src; };
+if (kind === 'kl') camNone('Looking for the camera…', '', false);
+
+// ---- the picture of the file being printed ----
+var thumbFile = null;
+function thumbClear(){ var i=$('thumb'); i.classList.remove('ok'); i.removeAttribute('src'); $('thumbbox').classList.remove('has'); }
+function thumbSet(url){
+  var i=$('thumb');
+  i.onload=function(){ i.classList.add('ok'); $('thumbbox').classList.add('has'); };
+  i.onerror=function(){ thumbClear(); };
+  i.src=url;
+}
+function wantThumb(file, direct){
+  if (file === thumbFile) return;
+  thumbFile = file; thumbClear();
+  if (!file) return;
+  if (direct) thumbSet(direct); else send({command:'fusion_thumb', file:file});
+}
+window.fusionThumb = function(file, url){ if (file === thumbFile && url) thumbSet(url); };
+
+function tempCard(label, cur, target){
+  var t = num(target), heating = t !== null && t > 0;
+  return '<div class="t'+(heating?' heat':'')+'"><div class="l">'+esc(label)+'</div><div class="v">'+deg(cur)+'<span class="tg"> / '+(t===null?'--':Math.round(t)+'°')+'</span></div></div>';
+}
 function setJob(file, pct, left, layer, speed, active, isPaused){
   $('file').textContent = file || (active ? '' : 'Nothing printing');
   pct = Math.max(0, Math.min(100, pct||0)); $('bar').style.width = pct+'%'; $('pct').textContent = Math.round(pct)+'%';
@@ -136,8 +227,10 @@ function ff(d){
   $('name').textContent = pick(d, ['name'], q.get('name') || 'Flashforge printer');
   var lan = ip || pick(d, ['ipAddr'], '');
   $('meta').textContent = [cloud ? 'Flashforge cloud' : ip, pick(d,['model'],''), pick(d,['firmwareVersion'],'')].filter(Boolean).join('  •  ');
-  setCam(pick(d, ['cameraStreamUrl'], lan ? 'http://' + lan + ':8080/?action=stream' : ''));
-  if (pick(d,['printFileThumbUrl'],'')) $('thumb').src = d.printFileThumbUrl;
+  var camUrl = pick(d, ['cameraStreamUrl'], lan ? 'http://' + lan + ':8080/?action=stream' : '');
+  if (camUrl) camStreamUrl(camUrl); else if (!camStream) camNone('No camera found', 'This printer has no camera Fusion can show, or it is turned off.');
+  var fileName = pick(d, ['printFileName'], '');
+  wantThumb(fileName, cloud ? pick(d, ['printFileThumbUrl'], '') : '');
   var st = String(pick(d, ['status'], 'unknown')).toLowerCase();
   var names = { ready:'Idle', printing:'Printing', paused:'Paused', pausing:'Pausing', completed:'Finished', busy:'Busy', error:'Error', heating:'Heating', calibrate_doing:'Calibrating', cancel:'Stopped' };
   setState(names[st] || st, st==='error' ? 'err' : (st==='paused'||st==='pausing') ? 'warn' : (st==='ready'||st==='completed') ? 'idle' : '');
@@ -145,7 +238,7 @@ function ff(d){
   var p = +pick(d, ['printProgress'], 0); if (p <= 1) p = p*100;
   var L = pick(d, ['printLayer'], null), TL = pick(d, ['targetPrintLayer'], null);
   var sp = pick(d, ['currentPrintSpeed'], null);
-  setJob(pick(d, ['printFileName'], ''), p, dur(pick(d, ['estimatedTime'], null)), L!==null ? (TL ? L+' / '+TL : L) : '--', sp!==null ? sp+' mm/s' : '', active, st==='paused');
+  setJob(fileName, p, dur(pick(d, ['estimatedTime'], null)), L!==null ? (TL ? L+' / '+TL : L) : '--', sp!==null ? sp+' mm/s' : '', active, st==='paused');
   $('temps').innerHTML = tempCard('Nozzle', pick(d,['rightTemp'],null), pick(d,['rightTargetTemp'],null)) +
                          tempCard('Bed', pick(d,['platTemp'],null), pick(d,['platTargetTemp'],null)) +
                          (pick(d,['chamberTemp'],null)!==null ? tempCard('Chamber', d.chamberTemp, pick(d,['chamberTargetTemp'],null)) : '');
@@ -153,23 +246,38 @@ function ff(d){
   $('clearrow').classList.toggle('hide', st!=='completed');
   var ms = d.matlStationInfo, slots = ms && ms.slotInfos ? ms.slotInfos : [];
   $('slottitle').textContent = d.hasMatlStation ? 'IFS (material station)' : 'Filament';
+  $('slots').className = 'slots';
   if (slots.length) {
     var cur = pick(ms, ['currentSlot','currentLoadSlot'], -1);
     $('slots').innerHTML = slots.map(function(s){
       var col = s.hasFilament ? (s.materialColor || '#cccccc') : 'transparent';
-      return '<div class="slot'+(s.slotId==cur?' active':'')+'"><div class="spool" style="background:'+col+'"></div><div class="n">Slot '+s.slotId+'</div><div class="m">'+(s.hasFilament ? (s.materialName||'') : 'Empty')+'</div></div>';
+      return '<div class="slot'+(s.slotId==cur?' active':'')+'"><div class="spool" style="background:'+esc(col)+'"></div><div class="n">Slot '+esc(s.slotId)+'</div><div class="m">'+(s.hasFilament ? esc(s.materialName||'') : 'Empty')+'</div></div>';
     }).join('');
   } else {
-    $('slots').innerHTML = '<div class="slot"><div class="spool" style="background:#ccc"></div><div class="m">'+pick(d,['rightFilamentType'],'')+'</div></div>';
+    $('slots').innerHTML = '<div class="slot"><div class="spool" style="background:#ccc"></div><div class="m">'+esc(pick(d,['rightFilamentType'],''))+'</div></div>';
   }
+}
+
+// a drawn toolhead in the colour of the filament it holds
+function toolhead(n, colour, loaded, heating){
+  var fill = loaded ? colour : 'none';
+  var win = loaded ? '<rect x="19" y="17" width="26" height="15" rx="4" fill="'+fill+'" stroke="rgba(255,255,255,.35)" stroke-width="1"/>'
+                   : '<rect x="19.5" y="17.5" width="25" height="14" rx="4" fill="none" stroke="#9a9ea5" stroke-width="1.4" stroke-dasharray="3 2.4"/>';
+  var tube = loaded ? colour : '#8b9097';
+  return '<svg viewBox="0 0 64 80">' +
+    '<rect x="28.5" y="0" width="7" height="11" rx="2.5" fill="'+tube+'" opacity="'+(loaded?1:.6)+'"/>' +
+    '<rect x="8" y="8" width="48" height="45" rx="11" fill="var(--head)"/>' +
+    '<rect x="13" y="12.5" width="38" height="24" rx="7" fill="var(--headface)"/>' + win +
+    '<text x="32" y="47.5" text-anchor="middle" font-size="10" font-weight="700" fill="#fff" font-family="Segoe UI,system-ui,sans-serif">T'+n+'</text>' +
+    '<rect x="21" y="53" width="22" height="12" rx="2.5" fill="'+(heating?'var(--hot)':'var(--block)')+'"/>' +
+    '<path d="M25.5 65h13l-4 9.5h-5z" fill="#d6a63c"/>' +
+    '</svg>';
 }
 
 function kl(s){
   $('webui').classList.remove('hide');
   $('ctrlsec').classList.add('hide');
-  $('name').textContent = q.get('name') || 'Klipper printer';
   $('meta').textContent = ip;
-  setCam(ip ? 'http://' + ip + '/webcam/?action=stream' : '');
   var ps = s.print_stats || {}, st = String(ps.state || (s.webhooks && s.webhooks.state) || 'unknown').toLowerCase();
   var names = { standby:'Idle', ready:'Idle', printing:'Printing', paused:'Paused', complete:'Finished', cancelled:'Stopped', error:'Error', shutdown:'Error', startup:'Starting' };
   setState(names[st] || st, (st==='error'||st==='shutdown') ? 'err' : st==='paused' ? 'warn' : (st==='standby'||st==='complete'||st==='ready') ? 'idle' : '');
@@ -180,22 +288,33 @@ function kl(s){
   var info = ps.info || {};
   var layer = info.current_layer != null ? (info.total_layer ? info.current_layer + ' / ' + info.total_layer : info.current_layer) : '--';
   setJob(ps.filename || '', prog*100, left, layer, '', active, st==='paused');
+  wantThumb(ps.filename || '', '');
+  var heads = ['extruder','extruder1','extruder2','extruder3'].filter(function(n){ return s[n]; });
   var t = '';
-  ['extruder','extruder1','extruder2','extruder3'].forEach(function(n, i){ if (s[n]) t += tempCard(s.extruder1 ? 'Toolhead '+(i+1) : 'Nozzle', s[n].temperature, s[n].target); });
+  heads.forEach(function(n, i){ t += tempCard(heads.length > 1 ? 'Toolhead '+(i+1) : 'Nozzle', s[n].temperature, s[n].target); });
   if (s.heater_bed) t += tempCard('Bed', s.heater_bed.temperature, s.heater_bed.target);
   $('temps').innerHTML = t;
-  var heads = ['extruder','extruder1','extruder2','extruder3'].filter(function(n){ return s[n]; });
-  $('slottitle').textContent = heads.length > 1 ? 'Toolheads' : 'Filament';
   var curHead = s.toolhead && s.toolhead.extruder;
   // Snapmaker U1: the filament loaded in each toolhead (type and colour)
   var ptc = s.print_task_config || {}, types = ptc.filament_type || [], cols = ptc.filament_color_rgba || [], ex = ptc.filament_exist || [];
-  function col(c){ c = String(c||''); if (c.charAt(0) !== '#') c = '#' + c; return c.length >= 7 ? c.substring(0, 7) : '#cccccc'; }
-  $('slots').innerHTML = heads.map(function(n, i){
-    var loaded = ex.length ? !!ex[i] : !!types[i];
-    var t = loaded && types[i] && types[i] !== 'NONE' ? types[i] : (types.length ? 'Empty' : '');
-    var bg = loaded && cols[i] ? col(cols[i]) : (types.length ? 'transparent' : '#ccc');
-    return '<div class="slot'+(n===curHead?' active':'')+'"><div class="spool" style="background:'+bg+'"></div><div class="n">T'+(i+1)+(n===curHead?' • in use':'')+'</div><div class="m">'+t+'</div></div>';
-  }).join('');
+  function col(c){ c = String(c||''); if (c.charAt(0) !== '#') c = '#' + c; return /^#[0-9a-fA-F]{6}/.test(c) ? c.substring(0, 7) : '#cccccc'; }
+  if (heads.length > 1) {
+    $('slottitle').textContent = 'Toolheads';
+    $('slots').className = 'heads';
+    $('slots').innerHTML = heads.map(function(n, i){
+      var loaded = ex.length ? !!ex[i] : !!(types[i] && types[i] !== 'NONE');
+      var type = loaded && types[i] && types[i] !== 'NONE' ? types[i] : (loaded ? '' : 'Empty');
+      var heating = num(s[n].target) > 0;
+      var on = n === curHead;
+      return '<div class="head'+(on?' active':'')+'">' + toolhead(i+1, col(cols[i]), loaded, heating) +
+             '<div class="m">'+esc(type || '—')+'</div><div class="n">'+(on ? 'In use' : (heating ? 'Heating' : '&nbsp;'))+'</div></div>';
+    }).join('');
+  } else {
+    $('slottitle').textContent = 'Filament';
+    $('slots').className = 'slots';
+    var loaded0 = ex.length ? !!ex[0] : !!types[0];
+    $('slots').innerHTML = '<div class="slot active"><div class="spool" style="background:'+(loaded0 && cols[0] ? col(cols[0]) : '#ccc')+'"></div><div class="m">'+esc(loaded0 && types[0] ? types[0] : '')+'</div></div>';
+  }
 }
 </script>
 </body>

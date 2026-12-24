@@ -1390,6 +1390,8 @@ void MainFrame::show_calibration_button(bool show, bool is_BBL)
         // the visual order stays Project / Calibration / Filament Manager regardless of
         // how many leading plater pages update_layout() has inserted.
         int fm_page_id = m_web_device ? m_tabpanel->FindPage(m_web_device) : wxNOT_FOUND;
+        // Solar3D Fusion: with no Filament Manager tab, before the Models and Fusion tabs
+        if (fm_page_id == wxNOT_FOUND && m_fusion_models) fm_page_id = m_tabpanel->FindPage(m_fusion_models);
         size_t insert_at = (fm_page_id != wxNOT_FOUND)
                                ? static_cast<size_t>(fm_page_id)
                                : m_tabpanel->GetPageCount();
@@ -5030,6 +5032,12 @@ void MainFrame::fusion_show_device_page(bool force)
     fusion_get_connection(cfg, conn);
     const std::string model = cfg.has("printer_model") ? cfg.opt_string("printer_model") : "";
     m_printer_view->set_device_name(!conn.name.empty() ? conn.name : (model.empty() ? preset.name : model));
+    {
+        // the printer's picture, as on the Prepare tab
+        const std::string pic = "printer_preview_" + preset.get_current_printer_type(&bundle) + ".png";
+        boost::system::error_code ec;
+        m_printer_view->set_device_picture(boost::filesystem::exists(boost::filesystem::path(resources_dir()) / "images" / pic, ec) ? pic : "");
+    }
 
     const auto       *ht       = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
     const std::string host     = cfg.has("print_host") ? boost::trim_copy(cfg.opt_string("print_host")) : "";

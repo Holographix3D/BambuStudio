@@ -1534,7 +1534,8 @@ wxWindow *PreferencesDialog::create_general_tab()
     sizer->Add(wrap_option_row(scrolled, item_darkmode), flags);
 #endif
     sizer->Add(wrap_option_row(scrolled, item_single_instance), flags);
-    sizer->Add(wrap_option_row(scrolled, item_fila_manager), flags);
+    // Solar3D Fusion: no Filament Manager, so no switch for it
+    wrap_option_row(scrolled, item_fila_manager)->Hide();
     sizer->Add(wrap_option_row(scrolled, item_multi_machine), flags);
     sizer->Add(wrap_option_row(scrolled, item_beta_version_update), flags);
     auto *priv_row = wrap_option_row(scrolled, item_priv_policy);

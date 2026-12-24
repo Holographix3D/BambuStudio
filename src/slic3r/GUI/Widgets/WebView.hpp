@@ -2,6 +2,9 @@
 #define slic3r_GUI_WebView_hpp_
 
 #include <optional>
+#include <functional>
+#include <string>
+#include <vector>
 
 #include <wx/webview.h>
 
@@ -39,9 +42,23 @@ public:
     // Remove WebView cookies named "token" on domains containing "bambulab".
     // Windows: WebView2 CookieManager; macOS: WKHTTPCookieStore (default data store).
     static void ClearBambulabTokenCookies();
+    // Solar3D Fusion: removes the cookies of these sites (and their subdomains), e.g. {"printables.com"}
+    static void ClearSiteCookies(const std::vector<std::string> &domains);
 
     // Backend setup.
     static wxString BuildEdgeUserDataPath();
+
+    // Solar3D Fusion
+    // lets the new copy started by a restart use this copy's web data folder (so sign-ins stay)
+    static void ReleaseUserDataLock();
+    // sign-in pop-ups (window.open with a size, an empty page, sign-in addresses) open as real pop-up windows
+    static void AllowPopups(wxWebView *webView, bool allow);
+    // true when the new-window request for this address was opened as a pop-up (the page owner then leaves it alone)
+    static bool TookPopup(wxWebView *webView, const wxString &url);
+    // downloads: redirect(suggested path) gives the path to save to, or "" for WebView2's own download;
+    // done(path, ok) is called when a redirected download ends
+    static void WatchDownloads(wxWebView *webView, std::function<wxString(const wxString &)> redirect,
+                               std::function<void(const wxString &, bool)> done);
 };
 
 #endif // !slic3r_GUI_WebView_hpp_

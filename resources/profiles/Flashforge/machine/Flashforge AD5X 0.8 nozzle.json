@@ -5,6 +5,9 @@
 	"from": "system",
 	"setting_id": "nSqJzbo2qKeVBRFp",
 	"instantiation": "true",
+	"thumbnail_size": [
+		"140x110"
+	],
 	"printer_model": "Flashforge AD5X",
 	"adaptive_bed_mesh_margin": "0",
 	"auxiliary_fan": "1",

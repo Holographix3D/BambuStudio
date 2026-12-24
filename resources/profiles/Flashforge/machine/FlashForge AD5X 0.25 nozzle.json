@@ -5,6 +5,9 @@
 	"from": "system",
 	"setting_id": "LyLdzfhgxndhsc7w",
 	"instantiation": "true",
+	"thumbnail_size": [
+		"140x110"
+	],
 	"adaptive_bed_mesh_margin": "0",
 	"auxiliary_fan": "1",
 	"bbl_use_printhost": "0",

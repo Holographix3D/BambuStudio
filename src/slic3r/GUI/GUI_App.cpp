@@ -411,6 +411,8 @@ public:
         int logo_width = FromDIP(94 * m_scale);
         wxBitmap logo_bmp = *bmp_cache.load_svg("splash_logo", logo_size, logo_size);
         int logo_y = top_margin + title_rect.GetHeight() + logo_margin;
+        // Solar3D Fusion: centred on the picture's real width
+        if (logo_bmp.IsOk() && logo_bmp.GetWidth() > 0) logo_width = logo_bmp.GetWidth();
         memDc.DrawBitmap(logo_bmp, (width - logo_width) / 2, logo_y, true);
 
         // calculate position for the dynamic text
@@ -514,6 +516,26 @@ private:
     }
     m_constant_text;
 };
+
+// Solar3D Fusion: the "Restarting" screen is the start-up screen itself, at the place the new copy will show
+// its own start-up screen, so the hand-over between the two doesn't move the logo.
+wxWindow *fusion_show_restart_screen(const wxString &text)
+{
+    wxPoint pos = wxDefaultPosition;
+    if (MainFrame *mf = wxGetApp().mainframe) {
+        // the new copy places its start-up screen from this
+        const WindowMetrics metrics = WindowMetrics::from_window(mf);
+        wxGetApp().app_config->set("window_mainframe", metrics.serialize());
+        wxGetApp().app_config->save();
+        pos = metrics.get_rect().GetPosition();
+    }
+    auto *scrn = new BBLSplashScreen(BBLSplashScreen::MakeBitmap(), wxSPLASH_CENTRE_ON_SCREEN, 0, pos);
+    scrn->SetText(text);
+    scrn->Raise();
+    scrn->Refresh();
+    scrn->Update();
+    return scrn;
+}
 
 class SplashScreen : public wxSplashScreen
 {
@@ -3829,7 +3851,8 @@ bool GUI_App::on_init_inner()
 #else
     constexpr bool is_macos = false;
 #endif
-    m_disable_fila_manager = is_fila_manager_disabled_by_config(
+    // Solar3D Fusion: the Filament Manager is gone, so it is always off (no tab, no cloud filament sync)
+    m_disable_fila_manager = true || is_fila_manager_disabled_by_config(
         app_config->get(FilaManagerEnabledConfigKey), is_macos);
     if (m_disable_fila_manager) {
         BOOST_LOG_TRIVIAL(info) << "Filament Manager disabled by " << FilaManagerEnabledConfigKey;
