@@ -16,6 +16,7 @@
 #include <wx/stattext.h>
 #include <wx/checkbox.h>
 #include <wx/colordlg.h>
+#include <wx/dirdlg.h>
 #include <wx/stdpaths.h>
 #include <wx/dir.h>
 #include <wx/filename.h>
@@ -25,6 +26,20 @@
 #include <boost/algorithm/string.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <thread>
+#include "MsgDialog.hpp"
+#include "Tab.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "BitmapCache.hpp"
+#include "slic3r/Utils/Process.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include <wx/frame.h>
+#include <wx/statbmp.h>
+#include <wx/timer.h>
+#include <boost/property_tree/ptree.hpp>
+#include <boost/property_tree/json_parser.hpp>
+#include <boost/log/trivial.hpp>
+#include <ctime>
+#include <cstdlib>
 
 namespace fs = boost::filesystem;
 
@@ -232,11 +247,177 @@ void FusionModelsPanel::open_latest_download()
 // ======================================================================================
 // Fusion settings tab
 // ======================================================================================
+static bool s_accent_reset = false; // the last start with a custom colour didn't finish: back to Bambu green
+
 void FusionSettingsPanel::apply_saved_accent()
 {
+    static bool checked = false;
+    AppConfig  *cfg     = wxGetApp().app_config;
+    if (cfg == nullptr)
+        return;
+    std::string hex = cfg->get("fusion_accent");
+    try {
+        if (!checked) {
+            checked = true;
+            // Self-heal: "fusion_accent_boot" is set while starting with a custom colour and cleared once the window is up.
+            // If it is still set, the last start never finished, so this start uses the default colour.
+            if (!hex.empty() && cfg->get("fusion_accent_boot") == "1") {
+                BOOST_LOG_TRIVIAL(warning) << "Fusion: the last start with colour " << hex << " didn't finish; using the default colour";
+                cfg->set("fusion_accent", "");
+                cfg->set("fusion_accent_boot", "0");
+                cfg->save();
+                hex.clear();
+                s_accent_reset = true;
+            } else if (!hex.empty()) {
+                cfg->set("fusion_accent_boot", "1");
+                cfg->save();
+            }
+        }
+        wxColour c;
+        if (!hex.empty()) c = wxColour(wxString::FromUTF8(hex.c_str()));
+        StateColor::SetAccent(c.IsOk() ? c : wxColour());
+    } catch (const std::exception &e) {
+        BOOST_LOG_TRIVIAL(error) << "Fusion: couldn't apply the colour: " << e.what();
+        StateColor::SetAccent(wxColour());
+    }
+}
+
+static boost::filesystem::path restart_note_path() { return boost::filesystem::path(data_dir()) / "fusion_restart.json"; }
+
+void FusionSettingsPanel::on_startup_finished()
+{
     AppConfig *cfg = wxGetApp().app_config;
-    if (cfg && cfg->has("fusion_accent") && !cfg->get("fusion_accent").empty())
-        StateColor::SetAccent(wxColour(wxString::FromUTF8(cfg->get("fusion_accent").c_str())));
+    if (cfg == nullptr)
+        return;
+    if (cfg->get("fusion_accent_boot") == "1") {
+        cfg->set("fusion_accent_boot", "0");
+        cfg->save();
+    }
+    if (s_accent_reset) {
+        s_accent_reset = false;
+        wxGetApp().CallAfter([]() {
+            MessageDialog(wxGetApp().mainframe,
+                          _L("Fusion didn't finish starting last time with your interface colour, so it's back to the default green. You can pick a colour again on the Fusion tab."),
+                          _L("Interface colour"), wxOK | wxICON_INFORMATION).ShowModal();
+        });
+    }
+
+    // after "Restart": reopen the project and go back to the Fusion tab
+    boost::system::error_code ec;
+    const boost::filesystem::path note = restart_note_path();
+    if (!boost::filesystem::exists(note, ec))
+        return;
+    std::string file, orig, single;
+    bool restore = false;
+    try {
+        boost::property_tree::ptree t;
+        boost::nowide::ifstream f(note.string());
+        boost::property_tree::read_json(f, t);
+        file    = t.get<std::string>("file", "");
+        orig    = t.get<std::string>("orig", "");
+        restore = t.get<bool>("restore", false);
+        single  = t.get<std::string>("single_instance", "");
+        const long long when = t.get<long long>("time", 0);
+        if (std::abs((long long) std::time(nullptr) - when) > 600) file.clear(); // an old note: ignore it
+    } catch (...) {}
+    boost::filesystem::remove(note, ec);
+    if (!single.empty()) {
+        cfg->set("single_instance", single);
+        cfg->save();
+    }
+    wxGetApp().CallAfter([file, orig, restore]() {
+        MainFrame *mf = wxGetApp().mainframe;
+        Plater    *pl = wxGetApp().plater();
+        if (pl && !file.empty() && wxFileExists(from_u8(file))) {
+            if (restore)
+                pl->load_project(from_u8(file), from_u8(orig)); // keeps the original name and the unsaved changes
+            else
+                pl->load_project(from_u8(file));
+        }
+        if (mf) mf->fusion_select_settings_tab();
+    });
+}
+
+void FusionSettingsPanel::restart_fusion()
+{
+    MainFrame *mf = wxGetApp().mainframe;
+    Plater    *pl = wxGetApp().plater();
+    AppConfig *cfg = wxGetApp().app_config;
+    if (mf == nullptr || pl == nullptr || cfg == nullptr)
+        return;
+
+    // the "Restarting" screen
+    auto *scr = new wxFrame(nullptr, wxID_ANY, "Solar3D Fusion", wxDefaultPosition, wxSize(mf->FromDIP(380), mf->FromDIP(240)),
+                            wxFRAME_NO_TASKBAR | wxSTAY_ON_TOP | wxBORDER_NONE);
+    scr->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
+    auto *box = new wxBoxSizer(wxVERTICAL);
+    BitmapCache cache;
+    if (wxBitmap *logo = cache.load_svg("splash_logo", mf->FromDIP(96), mf->FromDIP(96)))
+        box->Add(new wxStaticBitmap(scr, wxID_ANY, *logo), 0, wxALIGN_CENTER | wxTOP, mf->FromDIP(30));
+    auto *txt = new wxStaticText(scr, wxID_ANY, _L("Restarting Solar3D Fusion…"));
+    txt->SetFont(Label::Head_16);
+    txt->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#262E30")));
+    box->Add(txt, 0, wxALIGN_CENTER | wxTOP, mf->FromDIP(18));
+    scr->SetSizer(box);
+    scr->CenterOnScreen();
+    scr->Show();
+    scr->Refresh();
+    scr->Update();
+
+    // the project: reopened as it is; unsaved changes go through a temporary copy
+    std::string file, orig;
+    bool        restore = false;
+    if (!pl->model().objects.empty()) {
+        const wxString proj = pl->get_project_filename(".3mf");
+        if (!proj.empty() && wxFileExists(proj) && !pl->is_project_dirty()) {
+            file = into_u8(proj);
+        } else {
+            boost::filesystem::path tmp = boost::filesystem::temp_directory_path() / "solar3d_fusion_restart.3mf";
+            if (pl->export_3mf(tmp, SaveStrategy::Silence) >= 0) {
+                file    = tmp.string();
+                orig    = into_u8(proj);
+                restore = true;
+            }
+        }
+    }
+
+    // a note for the new copy (a separate file, so this copy saving its settings on exit can't undo it)
+    const std::string single = cfg->get("single_instance");
+    try {
+        boost::property_tree::ptree t;
+        t.put("file", file);
+        t.put("orig", orig);
+        t.put("restore", restore);
+        t.put("time", (long long) std::time(nullptr));
+        if (single == "true") t.put("single_instance", "true");
+        boost::nowide::ofstream f(restart_note_path().string());
+        boost::property_tree::write_json(f, t);
+    } catch (...) {}
+    if (single == "true") {
+        // with "one window only" on, the new copy would hand over to this one and quit; the new copy turns it back on
+        cfg->set("single_instance", "false");
+        cfg->save();
+    }
+
+    start_new_slicer(nullptr, false);
+    // Close this copy without the "save changes?" questions: the project, its changes and the modified
+    // settings are all in the copy the new Fusion opens.
+    if (restore || file.empty()) {
+        pl->reset_project_dirty_after_save();
+        const PrinterTechnology tech = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology();
+        for (Tab *tab : wxGetApp().tabs_list)
+            if (tab && tab->supports_printer_technology(tech) && tab->current_preset_is_dirty())
+                tab->m_presets->discard_current_changes();
+    }
+    // give the new copy a moment to show its start-up screen, then close this one
+    auto *timer = new wxTimer();
+    timer->Bind(wxEVT_TIMER, [timer, scr](wxTimerEvent &) {
+        timer->Stop();
+        if (MainFrame *m = wxGetApp().mainframe) m->Close(true);
+        scr->Destroy();
+        wxGetApp().CallAfter([timer]() { delete timer; });
+    });
+    timer->StartOnce(2500);
 }
 
 wxCheckBox *FusionSettingsPanel::add_option(wxWindow *parent, wxBoxSizer *sizer, const wxString &label, const wxString &help,
@@ -290,6 +471,7 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
         b->SetMinSize(wxSize(FromDIP(34), FromDIP(34)));
         b->SetCornerRadius(FromDIP(17));
         wxColour c(s.second);
+        if (c == wxColour("#00AE42")) c = wxColour("#00AE43"); // looks the same, but isn't swapped for the accent
         b->SetBackgroundColor(StateColor(std::pair{c, (int) StateColor::Normal}));
         b->SetBorderColor(StateColor(std::pair{wxColour("#262E30"), (int) StateColor::Hovered}, std::pair{c, (int) StateColor::Normal}));
         b->SetToolTip(s.first);
@@ -313,12 +495,30 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
     m_accent_note->SetFont(Label::Body_12);
     col->Add(m_accent_note, 0, wxTOP, FromDIP(6));
 
+    // ---- restart ----
+    heading(_L("Restart"));
+    auto *rnote = new wxStaticText(this, wxID_ANY, _L("Restarts Fusion and opens the same project again (unsaved changes included), back on this tab."));
+    rnote->SetFont(Label::Body_13);
+    col->Add(rnote, 0, wxTOP, FromDIP(4));
+    auto *restart = new Button(this, _L("Restart Fusion"));
+    restart->SetCornerRadius(FromDIP(14));
+    restart->SetPaddingSize(wxSize(FromDIP(14), FromDIP(6)));
+    restart->SetBackgroundColor(StateColor(std::pair{wxColour("#1B8844"), (int) StateColor::Pressed},
+                                           std::pair{wxColour("#3DCB73"), (int) StateColor::Hovered},
+                                           std::pair{wxColour("#00AE42"), (int) StateColor::Normal}));
+    restart->SetBorderColor(StateColor(std::pair{wxColour("#00AE42"), (int) StateColor::Normal}));
+    restart->SetTextColor(StateColor(std::pair{wxColour("#FFFFFE"), (int) StateColor::Normal}));
+    restart->Bind(wxEVT_BUTTON, [](wxCommandEvent &) { wxGetApp().CallAfter([]() { FusionSettingsPanel::restart_fusion(); }); });
+    col->Add(restart, 0, wxTOP, FromDIP(10));
+
     // ---- plates ----
     heading(_L("Plates"));
     add_option(this, col, _L("Ask which printer when adding a plate"),
                _L("Clicking + shows your printers so each plate can be for a different one."), "fusion_ask_plate_printer", true);
     add_option(this, col, _L("Sidebar follows the selected plate"),
                _L("Clicking a plate switches the sidebar to that plate's printer."), "fusion_sync_sidebar", true);
+    add_option(this, col, _L("Show empty plates in the preview's plate list"),
+               _L("Off: the list next to the preview only shows plates that have parts on them."), "fusion_preview_empty_plates", false);
 
     // ---- devices ----
     heading(_L("Devices"));
@@ -326,6 +526,32 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
                _L("The setup page searches as soon as it opens."), "fusion_auto_discover", true);
     add_option(this, col, _L("Klipper printers: show the printer's own web page"),
                _L("Off: the Fusion device page (camera, progress, temperatures). On: Fluidd / Mainsail."), "fusion_kl_webui", false);
+
+    // where Flash Studio is (its network library is used for the Flashforge cloud)
+    {
+        auto *row = new wxBoxSizer(wxHORIZONTAL);
+        auto *lbl = new wxStaticText(this, wxID_ANY, _L("Flash Studio folder (for the Flashforge cloud):"));
+        lbl->SetFont(Label::Body_13);
+        row->Add(lbl, 0, wxALIGN_CENTER_VERTICAL);
+        AppConfig *cfg = wxGetApp().app_config;
+        const wxString cur = cfg && !cfg->get("fusion_flashstudio_dir").empty() ? from_u8(cfg->get("fusion_flashstudio_dir")) : _L("found automatically");
+        auto *val = new wxStaticText(this, wxID_ANY, cur);
+        val->SetFont(Label::Body_13);
+        val->SetForegroundColour(wxColour("#6B6B6B"));
+        row->Add(val, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        auto *pick = new Button(this, _L("Choose…"));
+        pick->SetCornerRadius(FromDIP(12));
+        pick->SetPaddingSize(wxSize(FromDIP(10), FromDIP(4)));
+        pick->Bind(wxEVT_BUTTON, [this, val](wxCommandEvent &) {
+            wxDirDialog dlg(this, _L("Choose the folder Flash Studio is installed in"), "C:\\Program Files\\Flashforge", wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+            if (dlg.ShowModal() != wxID_OK) return;
+            if (AppConfig *c = wxGetApp().app_config) { c->set("fusion_flashstudio_dir", into_u8(dlg.GetPath())); c->save(); }
+            val->SetLabel(dlg.GetPath());
+            Layout();
+        });
+        row->Add(pick, 0, wxLEFT, FromDIP(8));
+        col->Add(row, 0, wxEXPAND | wxTOP, FromDIP(12));
+    }
 
     // ---- models ----
     heading(_L("Models tab"));
@@ -357,14 +583,26 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
 
 void FusionSettingsPanel::set_accent(const wxString &hex)
 {
-    if (AppConfig *cfg = wxGetApp().app_config) { cfg->set("fusion_accent", into_u8(hex)); cfg->save(); }
-    StateColor::SetAccent(wxColour(hex));
-    if (wxGetApp().mainframe) {
-        wxGetApp().mainframe->Refresh(true);
-        wxGetApp().mainframe->Update();
+    wxColour c(hex);
+    if (!c.IsOk())
+        return;
+    const bool is_default = c == wxColour("#00AE42");
+    if (AppConfig *cfg = wxGetApp().app_config) {
+        cfg->set("fusion_accent", is_default ? "" : into_u8(c.GetAsString(wxC2S_HTML_SYNTAX)));
+        cfg->set("fusion_accent_boot", "0");
+        cfg->save();
     }
+    try {
+        StateColor::SetAccent(is_default ? wxColour() : c);
+    } catch (...) {
+        StateColor::SetAccent(wxColour());
+    }
+    // repaint later, outside this button's click
+    wxGetApp().CallAfter([]() {
+        if (wxGetApp().mainframe) wxGetApp().mainframe->Refresh(true);
+    });
     if (m_accent_note)
-        m_accent_note->SetLabel(_L("Saved. Most of the window updates now; restart Fusion to update everything."));
+        m_accent_note->SetLabel(_L("Saved. Most of the window updates now; click Restart Fusion to update everything, including the start-up logo."));
 }
 
 }} // namespace Slic3r::GUI

@@ -152,6 +152,10 @@ private:
     BoundingBoxf3 m_bounding_box;
     BoundingBoxf3 m_extended_bounding_box;
     BoundingBoxf3 m_cur_bed_boundingbox;
+    // Solar3D Fusion: third-party bed pictures (AD5X, U1, ...) are drawn for the print area, not the bed model
+    BoundingBoxf  m_fusion_logo_bb;
+    bool          m_fusion_logo_valid{false};
+    void          fusion_update_logo_for_print_area();
     mutable std::vector<BoundingBoxf3> m_exclude_bounding_box;
     mutable BoundingBoxf3 m_grabber_box;
     Transform3d m_grabber_trans_matrix;

@@ -1,4 +1,6 @@
 #include "slic3r/Utils/FlashforgeHost.hpp"
+#include "slic3r/Utils/FusionConnections.hpp"
+#include <boost/algorithm/string/trim.hpp>
 #include "MainFrame.hpp"
 #include "FusionPanels.hpp"
 #include "GLToolbar.hpp"
@@ -1675,30 +1677,16 @@ void MainFrame::init_tabpanel()
         Bind(EVT_LOAD_PRINTER_URL, [this](wxCommandEvent &evt) {
             wxString url = evt.GetString();
             //select_tab(MainFrame::tpMonitor);
-            // Solar3D Fusion: Flashforge printers on stock firmware get the built-in status page
+            // Solar3D Fusion: AD5X / U1 / Klipper printers and printers connected on the Device tab get Fusion's device page
             if (wxGetApp().preset_bundle != nullptr) {
-                const DynamicPrintConfig &cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-                const auto *ht = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
-                bool own_page = cfg.has("print_host_webui") && !cfg.opt_string("print_host_webui").empty();
-                std::string key = into_u8(url) + "|" + (cfg.has("printhost_user") ? cfg.opt_string("printhost_user") : "") + "|" +
-                                  (cfg.has("printhost_apikey") ? cfg.opt_string("printhost_apikey") : "") + "|" + std::to_string(ht ? int(ht->value) : -1);
-                if (key == m_fusion_device_key && evt.GetInt() != 1)
-                    return;
-                m_fusion_device_key = key;
-                m_printer_view->set_device_name(cfg.has("printer_model") ? cfg.opt_string("printer_model") : "");
-                if (ht && ht->value == htFlashforge && !own_page && cfg.has("print_host") && !cfg.opt_string("print_host").empty()) {
-                    m_printer_view->start_flashforge(FlashforgeHost::ip_of(cfg.opt_string("print_host")),
-                                                     cfg.has("printhost_user") ? cfg.opt_string("printhost_user") : "",
-                                                     cfg.has("printhost_apikey") ? cfg.opt_string("printhost_apikey") : "");
-                    return;
-                }
-                // Klipper printers (Snapmaker U1, ...) get the same Fusion device page; their own web page is one click away
-                if (ht && ht->value == htMoonraker && !own_page && cfg.has("print_host") && !cfg.opt_string("print_host").empty() &&
-                    wxGetApp().app_config->get("fusion_kl_webui") != "1") {
-                    m_printer_view->start_klipper(cfg.opt_string("print_host"));
+                DynamicPrintConfig cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+                const bool stored = fusion_patch_connection(cfg);
+                if (stored || fusion_is_flashforge(cfg) || fusion_is_klipper(cfg)) {
+                    fusion_show_device_page(evt.GetInt() == 1);
                     return;
                 }
             }
+            m_fusion_device_key.clear();
             m_printer_view->stop_flashforge();
             m_printer_view->load_url(url);
         });
@@ -2098,6 +2086,7 @@ bool MainFrame::can_send_gcode() const
     if (m_plater && !m_plater->model().objects.empty())
     {
         auto cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        fusion_patch_connection(cfg); // Solar3D Fusion: printers connected on the Device tab
 
         const auto *print_host_opt = cfg.option<ConfigOptionString>("print_host");
         if (! print_host_opt) return false;
@@ -5035,42 +5024,93 @@ void MainFrame::fusion_show_device_page(bool force)
     Preset &preset = bundle.printers.get_edited_preset();
     if (preset.is_bbl_vendor_preset(&bundle))
         return;
-    const DynamicPrintConfig &cfg = preset.config;
-    wxString url;
-    if (cfg.has("print_host_webui") && !cfg.opt_string("print_host_webui").empty())
-        url = from_u8(cfg.opt_string("print_host_webui"));
-    else if (cfg.has("print_host") && !cfg.opt_string("print_host").empty())
-        url = from_u8(cfg.opt_string("print_host"));
+    DynamicPrintConfig cfg = preset.config; // a copy: the stored Fusion connection is filled in, the profile isn't touched
+    fusion_patch_connection(cfg);
+    FusionConnection conn;
+    fusion_get_connection(cfg, conn);
+    const std::string model = cfg.has("printer_model") ? cfg.opt_string("printer_model") : "";
+    m_printer_view->set_device_name(!conn.name.empty() ? conn.name : (model.empty() ? preset.name : model));
 
+    const auto       *ht       = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    const std::string host     = cfg.has("print_host") ? boost::trim_copy(cfg.opt_string("print_host")) : "";
+    const std::string user     = cfg.has("printhost_user") ? boost::trim_copy(cfg.opt_string("printhost_user")) : "";
+    const std::string apikey   = cfg.has("printhost_apikey") ? boost::trim_copy(cfg.opt_string("printhost_apikey")) : "";
+    const bool        own_page = cfg.has("print_host_webui") && !cfg.opt_string("print_host_webui").empty();
+
+    if (!own_page && !host.empty() && ht != nullptr) {
+        std::string key;
+        if (ht->value == htFlashforge)
+            key = (boost::istarts_with(host, "cloud:") ? "ffcloud|" : "ff|") + host + "|" + user + "|" + apikey;
+        else if (ht->value == htMoonraker && wxGetApp().app_config->get("fusion_kl_webui") != "1")
+            key = "kl|" + host;
+        if (!key.empty()) {
+            if (!force && key == m_fusion_device_key)
+                return;
+            m_fusion_device_key = key;
+            if (boost::starts_with(key, "ffcloud|"))
+                m_printer_view->start_ffcloud(host.substr(6), user);
+            else if (ht->value == htFlashforge)
+                m_printer_view->start_flashforge(FlashforgeHost::ip_of(host), user, apikey);
+            else
+                m_printer_view->start_klipper(host);
+            return;
+        }
+    }
+
+    // other printers with an address (or a Klipper printer set to its own page): the printer's own web page
+    wxString url = from_u8(own_page ? cfg.opt_string("print_host_webui") : host);
     if (!url.empty()) {
         if (!url.Lower().starts_with("http"))
             url = wxString::Format("http://%s", url);
-        auto *evt = new wxCommandEvent(EVT_LOAD_PRINTER_URL, this->GetId());
-        evt->SetString(url);
-        evt->SetInt(force ? 1 : 0);
-        wxQueueEvent(this, evt);
+        const std::string key = "web|" + into_u8(url);
+        if (!force && key == m_fusion_device_key)
+            return;
+        m_fusion_device_key = key;
+        m_printer_view->stop_flashforge();
+        m_printer_view->load_url(url);
         return;
     }
+    fusion_show_setup_page(force);
+}
 
-    // no address yet: AD5X / U1 / other Klipper printers get a setup page, others Bambu's help page
-    const auto *ht = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
-    std::string model = cfg.has("printer_model") ? cfg.opt_string("printer_model") : "";
-    std::string lower = model;
-    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-    const bool is_ff = (ht && ht->value == htFlashforge) || lower.find("flashforge") != std::string::npos || lower.find("ad5x") != std::string::npos ||
-                       lower.find("adventurer 5m") != std::string::npos;
-    const bool is_kl = !is_ff && ((ht && ht->value == htMoonraker) || lower.find("snapmaker u1") != std::string::npos ||
-                                  (cfg.has("gcode_flavor") && cfg.opt_serialize("gcode_flavor") == "klipper"));
+void MainFrame::fusion_select_settings_tab()
+{
+    if (m_tabpanel == nullptr || m_fusion_settings == nullptr)
+        return;
+    for (size_t i = 0; i < m_tabpanel->GetPageCount(); ++i)
+        if (m_tabpanel->GetPage(i) == m_fusion_settings) {
+            m_tabpanel->SetSelection(i);
+            break;
+        }
+}
+
+void MainFrame::fusion_show_setup_page(bool force)
+{
+    if (m_printer_view == nullptr || wxGetApp().preset_bundle == nullptr)
+        return;
+    PresetBundle &bundle = *wxGetApp().preset_bundle;
+    Preset &preset = bundle.printers.get_edited_preset();
+    if (preset.is_bbl_vendor_preset(&bundle))
+        return;
+    DynamicPrintConfig cfg = preset.config;
+    const bool connected = fusion_patch_connection(cfg);
+    const bool is_ff = fusion_is_flashforge(cfg);
+    const bool is_kl = !is_ff && fusion_is_klipper(cfg);
+    const std::string model = cfg.has("printer_model") ? cfg.opt_string("printer_model") : "";
     wxString page;
     std::string key;
     if (is_ff || is_kl) {
-        wxString name = from_u8(model.empty() ? preset.name : model);
-        name.Replace("&", " and ");
-        name.Replace("#", " ");
-        page = wxString::Format("file://%s/web/flashforge/setup.html?type=%s&name=%s&dark=%d&auto=%d", from_u8(resources_dir()),
-                                is_ff ? "flashforge" : "klipper", name, GUI_App::dark_mode() ? 1 : 0,
-                                wxGetApp().app_config->get("fusion_auto_discover") == "0" ? 0 : 1);
-        key  = std::string("setup|") + (is_ff ? "ff|" : "kl|") + model;
+        std::string name = model.empty() ? preset.name : model;
+        std::string q;
+        for (unsigned char c : name) {
+            static const char *hex = "0123456789ABCDEF";
+            if (isalnum(c) || c == '-' || c == '_' || c == '.') q += char(c);
+            else { q += '%'; q += hex[c >> 4]; q += hex[c & 15]; }
+        }
+        page = from_u8("file://" + resources_dir() + "/web/flashforge/setup.html?type=" + (is_ff ? "flashforge" : "klipper") + "&name=" + q +
+                       "&auto=" + (wxGetApp().app_config->get("fusion_auto_discover") == "0" ? "0" : "1") + (connected ? "&connected=1" : "") +
+                       PrinterWebView::theme_params());
+        key = std::string("setup|") + (is_ff ? "ff|" : "kl|") + model + (connected ? "|c" : "");
     } else {
         page = wxString::Format("file://%s/web/device/missing_connection.html", from_u8(resources_dir()));
         key  = "missing";

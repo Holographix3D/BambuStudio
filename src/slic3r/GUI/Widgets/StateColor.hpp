@@ -80,6 +80,8 @@ public:
     // Solar3D Fusion: interface accent colour (replaces Bambu green); invalid / Bambu green = default
     static void SetAccent(const wxColour &accent);
     static wxColour AccentFor(wxColour const &color);
+    static wxColour CurrentAccent();                  // invalid when the default green is used
+    static wxColour AccentMix(double towards_white);  // lighter (> 0) or darker (< 0) accent; invalid when default
 
     static std::map<wxColour, wxColour> const & GetDarkMap();
     static wxColour darkModeColorFor(wxColour const &color);

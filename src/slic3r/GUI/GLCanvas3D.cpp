@@ -9978,7 +9978,18 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     }
 
     ImGuiWrapper& imgui = *wxGetApp().imgui();
-    int item_count = m_sel_plate_toolbar.m_items.size() + (m_sel_plate_toolbar.show_stats_item ? 1 : 0);
+    // Solar3D Fusion: plates without parts are left out of this list (the Fusion tab can show them again)
+    const bool fusion_show_empty = wxGetApp().app_config->get("fusion_preview_empty_plates") == "1";
+    std::vector<char> fusion_visible(m_sel_plate_toolbar.m_items.size(), 1);
+    if (!fusion_show_empty)
+        for (int i = 0; i < (int) fusion_visible.size(); ++i) {
+            PartPlate *pl = plate_list.get_plate(i);
+            fusion_visible[i] = (pl == nullptr || i == plate_list.get_curr_plate_index() || !pl->empty()) ? 1 : 0;
+        }
+    const int fusion_visible_count = (int) std::count(fusion_visible.begin(), fusion_visible.end(), (char) 1);
+    if (!fusion_show_empty && fusion_visible_count <= 1 && !m_sel_plate_toolbar.show_stats_item)
+        return; // only the plate being shown: no list needed
+    int item_count = fusion_visible_count + (m_sel_plate_toolbar.show_stats_item ? 1 : 0);
     bool show_scroll = item_count * (button_height + frame_padding * 2.0f + button_margin) - button_margin + 22.0f * f_scale > window_height_max ? true : false;
     show_scroll = m_sel_plate_toolbar.is_display_scrollbar && show_scroll;
     float window_height = std::min(item_count * (button_height + (frame_padding + margin_size) * 2.0f + button_margin) - button_margin + 28.0f * f_scale, window_height_max);
@@ -10115,6 +10126,8 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     ImVec4 error_text_clr = ImVec4(1, 0, 0, 1);
     for (int i = 0; i < m_sel_plate_toolbar.m_items.size(); i++) {
         IMToolbarItem* item = m_sel_plate_toolbar.m_items[i];
+        if (i < (int) fusion_visible.size() && !fusion_visible[i])
+            continue; // Solar3D Fusion: empty plate
 
         // draw image
         ImVec2 button_start_pos = ImGui::GetCursorScreenPos();

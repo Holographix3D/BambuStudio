@@ -401,6 +401,8 @@ public:
     void        load_printer_url();
     // Solar3D Fusion: pick the Device page (live AD5X page, printer web page, or the setup page)
     void        fusion_show_device_page(bool force = false);
+    void        fusion_show_setup_page(bool force = true); // the connect page, also when a connection exists
+    void        fusion_select_settings_tab();
     std::string m_fusion_device_key;
     FusionModelsPanel   *m_fusion_models{nullptr};
     FusionSettingsPanel *m_fusion_settings{nullptr};

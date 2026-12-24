@@ -384,6 +384,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterWebView.hpp
     GUI/FusionPanels.cpp
     GUI/FusionPanels.hpp
+    Utils/FusionConnections.cpp
+    Utils/FusionConnections.hpp
+    Utils/FlashforgeCloud.cpp
+    Utils/FlashforgeCloud.hpp
+    Utils/FlashNetwork.h
+    GUI/FusionCloudLogin.cpp
+    GUI/FusionCloudLogin.hpp
     GUI/WebDownPluginDlg.hpp
     GUI/WebDownPluginDlg.cpp
     GUI/WebGuideDialog.hpp

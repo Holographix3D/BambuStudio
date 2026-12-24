@@ -45,6 +45,10 @@ public:
     explicit FusionSettingsPanel(wxWindow *parent);
     // read the saved accent colour and apply it (called at start-up)
     static void apply_saved_accent();
+    // called once the main window is up: the start with the saved colour worked; reopens the project after a restart
+    static void on_startup_finished();
+    // saves the project for the restart, starts a new Fusion and closes this one
+    static void restart_fusion();
 
 private:
     wxStaticText *m_accent_note{nullptr};

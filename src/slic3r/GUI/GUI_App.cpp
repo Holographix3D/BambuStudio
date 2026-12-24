@@ -1327,6 +1327,8 @@ void GUI_App::run_deferred_gl_init()
 
 void GUI_App::post_init()
 {
+    // Solar3D Fusion: the start with the saved colour worked; after "Restart" the project is reopened
+    FusionSettingsPanel::on_startup_finished();
     PERF_TRACE("startup.post_init");
     assert(initialized());
     if (! this->initialized())

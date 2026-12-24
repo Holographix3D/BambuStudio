@@ -12,6 +12,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "Http.hpp"
+#include "FlashforgeCloud.hpp"
 
 #include <boost/asio.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -84,8 +85,19 @@ bool FlashforgeHost::reply_ok(const std::string &body, wxString &msg)
     }
 }
 
+bool FlashforgeHost::is_cloud() const { return boost::istarts_with(m_host, "cloud:"); }
+
 bool FlashforgeHost::test(wxString &msg) const
 {
+    if (is_cloud()) {
+        // Solar3D Fusion: printing through the Flashforge cloud (signed in on the Device tab)
+        std::string json, err;
+        if (!FlashforgeCloud::inst().device_detail_json(m_host.substr(6), json, err)) {
+            msg = wxString::FromUTF8(err.c_str());
+            return false;
+        }
+        return true;
+    }
     if (m_serial.empty() || m_check_code.empty()) {
         msg = _L("Enter the printer's serial number (in \"User\") and check code (in \"API Key\"). Both are on the printer's screen.");
         return false;
@@ -271,6 +283,35 @@ bool FlashforgeHost::upload(PrintHostUpload upload_data, ProgressFn progress_fn,
     int tool_count = 0;
     std::string mapping = ifs_mapping_json(upload_data.source_path, tool_count);
     BOOST_LOG_TRIVIAL(info) << "Flashforge: IFS mapping " << mapping;
+
+    if (is_cloud()) {
+        std::vector<FlashforgeCloud::ToolMap> maps;
+        try {
+            std::stringstream ss(mapping);
+            pt::ptree arr;
+            pt::read_json(ss, arr);
+            for (const auto &it : arr) {
+                FlashforgeCloud::ToolMap m;
+                m.tool     = it.second.get<int>("toolId", 0);
+                m.slot     = it.second.get<int>("slotId", 1);
+                m.material = it.second.get<std::string>("materialName", "PLA");
+                m.colour   = it.second.get<std::string>("toolMaterialColor", "#FFFFFF");
+                maps.push_back(m);
+            }
+        } catch (...) { maps.clear(); }
+        size_t total = 0;
+        try { total = (size_t) fs::file_size(upload_data.source_path); } catch (...) {}
+        std::string err;
+        bool ok = FlashforgeCloud::inst().send_print(m_host.substr(6), upload_data.source_path.string(), filename, start, maps,
+            [&](double frac) {
+                bool cancel = false;
+                Http::Progress p(0, 0, total, (size_t) (frac * double(total)));
+                progress_fn(std::move(p), cancel);
+                return !cancel;
+            }, err);
+        if (!ok) error_fn(wxString::FromUTF8(err.c_str()));
+        return ok;
+    }
 
     bool res = true;
     auto http = Http::post((boost::format("http://%1%:8898/uploadGcode") % ip_of(m_host)).str());

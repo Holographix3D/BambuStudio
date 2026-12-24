@@ -64,7 +64,7 @@
   <span class="pill idle" id="state">Connecting…</span>
   <div class="spacer"></div>
   <button class="lnk hide" id="webui" onclick="send({command:'fusion_open_webui'})">Printer's own page</button>
-  <button class="lnk" onclick="send({command:'fusion_open_connection'})">Connection settings</button>
+  <button class="lnk" onclick="send({command:'fusion_setup'})">Connection settings</button>
 </div>
 <div class="err" id="err"></div>
 <div class="main">
@@ -102,6 +102,8 @@
 <script>
 var q = new URLSearchParams(location.search), kind = q.get('kind') || 'ff', ip = q.get('ip') || '', paused = false, lightOn = false, camSet = false;
 if (q.get('dark') === '1') document.body.classList.add('dark');
+if (q.get('accent')) document.documentElement.style.setProperty('--accent', '#' + q.get('accent'));
+var cloud = q.get('cloud') === '1';
 function $(id){ return document.getElementById(id); }
 function send(o){ var m = JSON.stringify(o); try { window.wx.postMessage(m); } catch(e){ try { window.webkit.messageHandlers.wx.postMessage(m); } catch(e2){} } }
 function ctrl(a){ send({command:'fusion_ctrl', action:a}); }
@@ -132,8 +134,9 @@ window.fusionUpdate = function(k, reply){
 
 function ff(d){
   $('name').textContent = pick(d, ['name'], q.get('name') || 'Flashforge printer');
-  $('meta').textContent = [ip, pick(d,['model'],''), pick(d,['firmwareVersion'],'')].filter(Boolean).join('  •  ');
-  setCam(pick(d, ['cameraStreamUrl'], ip ? 'http://' + ip + ':8080/?action=stream' : ''));
+  var lan = ip || pick(d, ['ipAddr'], '');
+  $('meta').textContent = [cloud ? 'Flashforge cloud' : ip, pick(d,['model'],''), pick(d,['firmwareVersion'],'')].filter(Boolean).join('  •  ');
+  setCam(pick(d, ['cameraStreamUrl'], lan ? 'http://' + lan + ':8080/?action=stream' : ''));
   if (pick(d,['printFileThumbUrl'],'')) $('thumb').src = d.printFileThumbUrl;
   var st = String(pick(d, ['status'], 'unknown')).toLowerCase();
   var names = { ready:'Idle', printing:'Printing', paused:'Paused', pausing:'Pausing', completed:'Finished', busy:'Busy', error:'Error', heating:'Heating', calibrate_doing:'Calibrating', cancel:'Stopped' };
@@ -184,7 +187,15 @@ function kl(s){
   var heads = ['extruder','extruder1','extruder2','extruder3'].filter(function(n){ return s[n]; });
   $('slottitle').textContent = heads.length > 1 ? 'Toolheads' : 'Filament';
   var curHead = s.toolhead && s.toolhead.extruder;
-  $('slots').innerHTML = heads.map(function(n, i){ return '<div class="slot'+(n===curHead?' active':'')+'"><div class="spool" style="background:#ccc"></div><div class="n">T'+i+'</div><div class="m">'+(n===curHead?'In use':'')+'</div></div>'; }).join('');
+  // Snapmaker U1: the filament loaded in each toolhead (type and colour)
+  var ptc = s.print_task_config || {}, types = ptc.filament_type || [], cols = ptc.filament_color_rgba || [], ex = ptc.filament_exist || [];
+  function col(c){ c = String(c||''); if (c.charAt(0) !== '#') c = '#' + c; return c.length >= 7 ? c.substring(0, 7) : '#cccccc'; }
+  $('slots').innerHTML = heads.map(function(n, i){
+    var loaded = ex.length ? !!ex[i] : !!types[i];
+    var t = loaded && types[i] && types[i] !== 'NONE' ? types[i] : (types.length ? 'Empty' : '');
+    var bg = loaded && cols[i] ? col(cols[i]) : (types.length ? 'transparent' : '#ccc');
+    return '<div class="slot'+(n===curHead?' active':'')+'"><div class="spool" style="background:'+bg+'"></div><div class="n">T'+(i+1)+(n===curHead?' • in use':'')+'</div><div class="m">'+t+'</div></div>';
+  }).join('');
 }
 </script>
 </body>

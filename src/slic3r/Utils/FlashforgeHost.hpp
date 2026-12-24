@@ -48,6 +48,7 @@ public:
     static std::string ifs_mapping_json(const boost::filesystem::path &gcode, int &tool_count);
 
 private:
+    bool is_cloud() const; // print_host "cloud:<device id>" = through the Flashforge cloud
     std::string m_host;
     std::string m_serial;
     std::string m_check_code;

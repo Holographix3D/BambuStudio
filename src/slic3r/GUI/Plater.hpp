@@ -281,6 +281,9 @@ public:
     void load_ams_list(MachineObject* obj);
     std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     void sync_ams_list(bool is_from_big_sync_btn = false);
+    // Solar3D Fusion: Sync info / filament sync for the AD5X (IFS slots) and the U1 (its toolheads)
+    bool fusion_is_rich_printer() const;
+    void fusion_sync_from_printer();
     bool sync_extruder_list();
     // Arms the next sync_extruder_list() with the nozzle migration the user confirmed in
     // SyncPresetWithPrinterDialog. Consumed once; a sync that runs without it migrates nothing.

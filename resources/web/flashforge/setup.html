@@ -9,9 +9,12 @@
   body.dark { --bg:#2d2d31; --card:#36363b; --text:#efeff0; --muted:#a6a9aa; --line:#47474d; --soft:#24402e; --track:#4a4a50; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:"HarmonyOS Sans SC","Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
-  .wrap { max-width:640px; margin:40px auto; padding:0 20px; }
+  .wrap { max-width:660px; margin:34px auto; padding:0 20px 30px; }
   h1 { font-size:22px; margin:0 0 4px; }
-  .sub { color:var(--muted); margin:0 0 22px; }
+  .sub { color:var(--muted); margin:0 0 18px; }
+  .tabs { display:flex; gap:6px; background:var(--track); padding:4px; border-radius:20px; width:max-content; margin-bottom:6px; }
+  .tab { border:none; background:none; color:var(--text); padding:7px 16px; border-radius:16px; font-size:13px; font-weight:600; cursor:pointer; }
+  .tab.on { background:var(--card); color:var(--accent); box-shadow:0 1px 3px rgba(0,0,0,.12); }
   .step { display:flex; gap:10px; align-items:center; margin:18px 0 10px; font-weight:600; }
   .num { width:24px; height:24px; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:13px; flex:none; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
@@ -20,6 +23,7 @@
   .dev:hover { border-color:var(--accent); }
   .dev.sel { border-color:var(--accent); background:var(--soft); }
   .dev .n { font-weight:600; } .dev .d { color:var(--muted); font-size:12px; }
+  .dev .dot { width:8px; height:8px; border-radius:50%; background:#b5b5b5; flex:none; } .dev .dot.on { background:var(--accent); }
   .btn { border:none; border-radius:18px; padding:9px 20px; font-size:14px; font-weight:600; cursor:pointer; background:var(--accent); color:#fff; }
   .btn.ghost { background:var(--track); color:var(--text); }
   .btn:disabled { opacity:.5; cursor:default; }
@@ -31,19 +35,26 @@
   .msg { margin-top:12px; padding:10px 12px; border-radius:8px; display:none; }
   .msg.err { display:block; background:#fdeaea; color:var(--err); }
   .msg.ok { display:block; background:var(--soft); color:var(--accent); }
-  .row { display:flex; gap:10px; align-items:center; margin-top:14px; }
+  .row { display:flex; gap:10px; align-items:center; margin-top:14px; flex-wrap:wrap; }
   .spin { width:16px; height:16px; border:2px solid var(--track); border-top-color:var(--accent); border-radius:50%; animation:s 1s linear infinite; display:none; }
   @keyframes s { to { transform:rotate(360deg); } }
   .manual { color:var(--accent); cursor:pointer; font-size:13px; }
-  .hide { display:none; }
+  .acct { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+  .acct .who { font-weight:600; flex:1; }
+  .hide { display:none !important; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1 id="title">Connect your printer</h1>
-  <p class="sub" id="sub">Make sure the printer is on and on the same Wi-Fi or network as this computer.</p>
+  <p class="sub" id="sub">Connect over your network, or sign in to your printer account.</p>
 
-  <!-- Flashforge (AD5X / 5M): find, pick, type the check code -->
+  <div class="tabs" id="tabs">
+    <button class="tab on" id="t_lan" onclick="tab('lan')">On my network</button>
+    <button class="tab" id="t_cloud" onclick="tab('cloud')">Account</button>
+  </div>
+
+  <!-- Flashforge (AD5X / 5M) on the local network: find, pick, type the check code -->
   <div id="ff" class="hide">
     <div class="step"><span class="num">1</span>Find your printer</div>
     <div class="card">
@@ -57,37 +68,101 @@
     </div>
     <div class="step"><span class="num">2</span>Enter the check code</div>
     <div class="card">
-      <div class="hint">On the printer: <b>Settings ⚙ → Network → Network Mode → LAN only</b>. The screen then shows a short <b>check code</b>.</div>
+      <div class="hint">On the printer: <b>Settings ⚙ → Network → Network Mode → LAN only</b>. The screen then shows a short <b>check code</b>.
+        Don't want LAN-only mode? Use the <span class="manual" onclick="tab('cloud')">Flashforge account</span> tab instead.</div>
       <label>Check code</label><input id="code" placeholder="e.g. 1a2b3c4d" autocomplete="off">
       <div class="row"><button class="btn" id="go" onclick="connect()">Connect</button><div class="spin" id="spin2"></div></div>
       <div class="msg" id="msg"></div>
     </div>
   </div>
 
-  <!-- Klipper (Snapmaker U1, ...): just the address -->
+  <!-- Flashforge account (cloud): needs Flash Studio's network library -->
+  <div id="ffc" class="hide">
+    <div class="card" style="margin-top:14px">
+      <div id="ffc_missing" class="hide">
+        <div class="hint" id="ffc_missing_text"></div>
+        <div class="row"><button class="btn ghost" onclick="send({command:'fusion_cloud_status', kind:'ff'})">Check again</button></div>
+      </div>
+      <div id="ffc_login" class="hide">
+        <div class="hint">Sign in with the same account you use in the Flashforge app or Flash Studio. Your printer stays in its normal (cloud) mode.</div>
+        <label>Email</label><input id="ff_email" type="email" autocomplete="username">
+        <label>Password</label><input id="ff_pw" type="password" autocomplete="current-password">
+        <div class="row"><button class="btn" id="ff_go" onclick="ffLogin()">Sign in</button><div class="spin" id="spin4"></div></div>
+      </div>
+      <div id="ffc_list" class="hide">
+        <div class="acct"><span class="who" id="ff_who"></span><span class="manual" onclick="send({command:'fusion_cloud_logout', kind:'ff'})">Sign out</span></div>
+        <div class="list" id="ff_devs"><div class="hint">Loading your printers…</div></div>
+        <div class="row"><button class="btn" id="ffc_go" onclick="connectCloud()" disabled>Connect</button>
+          <button class="btn ghost" onclick="send({command:'fusion_cloud_devices', kind:'ff'})">Refresh</button><div class="spin" id="spin5"></div></div>
+      </div>
+      <div class="msg" id="ffcmsg"></div>
+    </div>
+  </div>
+
+  <!-- Klipper (Snapmaker U1, ...): the address -->
   <div id="kl" class="hide">
     <div class="step"><span class="num">1</span>Enter the printer's IP address</div>
     <div class="card">
-      <div class="hint">On the printer's screen, open the network / Wi-Fi settings to see its IP address.</div>
+      <div class="hint">On the printer's screen, open the network / Wi-Fi settings to see its IP address.
+        <span id="sm_hint">Or <span class="manual" onclick="tab('cloud')">sign in with Snapmaker</span> to pick it from your account.</span></div>
       <label>Printer IP address</label><input id="klip" placeholder="192.168.1.60">
-      <div class="row"><button class="btn" onclick="connectKl()">Connect</button><div class="spin" id="spin3"></div></div>
+      <div class="row"><button class="btn" id="klgo" onclick="connectKl()">Connect</button><div class="spin" id="spin3"></div></div>
       <div class="msg" id="klmsg"></div>
     </div>
   </div>
 
+  <!-- Snapmaker account -->
+  <div id="smc" class="hide">
+    <div class="card" style="margin-top:14px">
+      <div id="smc_login">
+        <div class="hint">Sign in with your Snapmaker account (the one in Snapmaker Orca or the Snapmaker app). A Snapmaker window opens; Fusion then lists the printers on your account.</div>
+        <div class="row"><button class="btn" onclick="smLogin()">Sign in with Snapmaker</button><div class="spin" id="spin6"></div></div>
+      </div>
+      <div id="smc_list" class="hide">
+        <div class="acct"><span class="who" id="sm_who"></span><span class="manual" onclick="send({command:'fusion_cloud_logout', kind:'sm'})">Sign out</span></div>
+        <div class="list" id="sm_devs"><div class="hint">Loading your printers…</div></div>
+        <div class="row"><button class="btn ghost" onclick="send({command:'fusion_cloud_devices', kind:'sm'})">Refresh</button><div class="spin" id="spin7"></div></div>
+        <div class="hint" style="margin-top:10px">Fusion talks to the U1 over your network (the printer has to be on the same Wi-Fi as this computer).</div>
+      </div>
+      <div class="msg" id="smcmsg"></div>
+    </div>
+  </div>
+
+  <div class="card hide" id="forget" style="margin-top:22px">
+    <div class="hint">This printer is connected. <span class="manual" onclick="send({command:'fusion_disconnect'})">Forget this connection</span> or
+      <span class="manual" onclick="send({command:'fusion_show_device'})">go back to the printer</span>.</div>
+  </div>
   <p class="hint" style="margin-top:22px">Prefer the full settings window? <span class="manual" onclick="send({command:'fusion_open_connection'})">Open connection settings</span></p>
 </div>
 <script>
-  var q = new URLSearchParams(location.search), type = q.get('type') || 'flashforge', name = q.get('name') || '', picked = null;
+  var q = new URLSearchParams(location.search), type = q.get('type') || 'flashforge', name = q.get('name') || '', picked = null, cur = 'lan';
+  var isSnap = /snapmaker/i.test(name);
   if (q.get('dark') === '1') document.body.classList.add('dark');
-  if (name) document.getElementById('title').textContent = 'Connect your ' + name;
+  if (q.get('accent')) { document.documentElement.style.setProperty('--accent', '#' + q.get('accent')); }
+  if (name) $('title').textContent = 'Connect your ' + name;
+  if (q.get('connected') === '1') $('forget').classList.remove('hide');
   function $(id){ return document.getElementById(id); }
   function send(o){ var m = JSON.stringify(o); try { window.wx.postMessage(m); } catch(e){ try { window.webkit.messageHandlers.wx.postMessage(m); } catch(e2){} } }
   function esc(s){ return String(s||'').replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
   function show(id, cls, text){ var m=$(id); m.className='msg '+cls; m.textContent=text; }
-  function manual(){ $('manualbox').classList.remove('hide'); picked = null; render([]); }
+  function hideMsg(id){ $(id).className='msg'; }
+  function spin(id, on){ $(id).style.display = on ? 'inline-block' : 'none'; }
+  function onEnter(id, fn){ $(id).addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); fn(); } }); }
 
-  function discover(){ $('spin').style.display='inline-block'; $('found').innerHTML='<div class="hint">Looking for printers…</div>'; send({command:'fusion_ff_discover'}); }
+  function tab(t){
+    cur = t;
+    $('t_lan').classList.toggle('on', t === 'lan'); $('t_cloud').classList.toggle('on', t === 'cloud');
+    var ff = type !== 'klipper';
+    $('ff').classList.toggle('hide', !(ff && t === 'lan'));
+    $('ffc').classList.toggle('hide', !(ff && t === 'cloud'));
+    $('kl').classList.toggle('hide', !(!ff && t === 'lan'));
+    $('smc').classList.toggle('hide', !(!ff && t === 'cloud'));
+    if (t === 'cloud') send({command:'fusion_cloud_status', kind: ff ? 'ff' : 'sm'});
+  }
+
+  // ---- Flashforge on the network
+  function manual(){ $('manualbox').classList.remove('hide'); picked = null; render([]); $('ip').focus(); }
+  function discover(){ spin('spin', true); $('found').innerHTML='<div class="hint">Looking for printers…</div>'; send({command:'fusion_ff_discover'}); }
   var last = [];
   function render(list){
     if (!list.length) { $('found').innerHTML = '<div class="hint">No printer found yet. Check it\'s switched on and on the same network, then search again, or type the address.</div>'; return; }
@@ -96,11 +171,7 @@
     }).join('');
   }
   window.pick = function(i){ picked = i; $('manualbox').classList.add('hide'); render(last); $('code').focus(); };
-  window.fusionFound = function(list){
-    $('spin').style.display='none'; last = list || [];
-    if (last.length === 1) picked = 0;
-    render(last);
-  };
+  window.fusionFound = function(list){ spin('spin', false); last = list || []; if (last.length === 1) picked = 0; render(last); if (picked !== null) $('code').focus(); };
   function connect(){
     var ip, serial, code = $('code').value.trim();
     if (picked !== null && last[picked]) { ip = last[picked].ip; serial = last[picked].serial; }
@@ -108,23 +179,103 @@
     if (!ip) return show('msg','err','Pick your printer above, or type its IP address.');
     if (!serial) { $('manualbox').classList.remove('hide'); $('ip').value = ip; return show('msg','err','The printer didn\'t send its serial number. Type it in (Settings → About on the printer).'); }
     if (!code) return show('msg','err','Type the check code from the printer\'s screen.');
-    $('go').disabled = true; $('spin2').style.display='inline-block'; show('msg','ok','Connecting…');
+    $('go').disabled = true; spin('spin2', true); show('msg','ok','Connecting…');
     send({command:'fusion_connect', kind:'ff', ip:ip, serial:serial, code:code});
   }
+
+  // ---- Flashforge account
+  var ffDevs = [], ffPick = null;
+  function ffLogin(){
+    var em = $('ff_email').value.trim(), pw = $('ff_pw').value;
+    if (!em || !pw) return show('ffcmsg','err','Type your email and password.');
+    $('ff_go').disabled = true; spin('spin4', true); show('ffcmsg','ok','Signing in…');
+    send({command:'fusion_ff_login', email:em, password:pw});
+  }
+  function renderFf(){
+    if (!ffDevs.length) { $('ff_devs').innerHTML = '<div class="hint">No printers on this account yet. Add the printer to your account in the Flashforge app first.</div>'; return; }
+    $('ff_devs').innerHTML = ffDevs.map(function(p, i){
+      var st = String(p.status||'').toLowerCase(), on = st && st !== 'offline';
+      return '<div class="dev'+(ffPick===i?' sel':'')+'" onclick="pickFf('+i+')"><span class="dot'+(on?' on':'')+'"></span><div><div class="n">'+esc(p.name || p.model || 'Flashforge printer')+'</div><div class="d">'+esc([p.model, p.serial, st].filter(Boolean).join('  •  '))+'</div></div></div>';
+    }).join('');
+  }
+  window.pickFf = function(i){ ffPick = i; renderFf(); $('ffc_go').disabled = false; };
+  function connectCloud(){
+    if (ffPick === null || !ffDevs[ffPick]) return show('ffcmsg','err','Pick your printer.');
+    var p = ffDevs[ffPick];
+    $('ffc_go').disabled = true; spin('spin5', true); show('ffcmsg','ok','Connecting…');
+    send({command:'fusion_connect', kind:'ffcloud', dev_id:p.id, serial:p.serial, name:p.name});
+  }
+
+  // ---- Klipper / Snapmaker on the network
   function connectKl(){
     var ip = $('klip').value.trim();
     if (!ip) return show('klmsg','err','Type the printer\'s IP address.');
-    $('spin3').style.display='inline-block'; show('klmsg','ok','Connecting…');
+    $('klgo').disabled = true; spin('spin3', true); show('klmsg','ok','Connecting…');
     send({command:'fusion_connect', kind:'kl', ip:ip});
   }
-  window.fusionConnectFailed = function(msg){
-    $('go').disabled = false; $('spin2').style.display='none'; $('spin3').style.display='none';
-    show(type === 'klipper' ? 'klmsg' : 'msg', 'err', msg || 'Could not connect.');
-  };
-  window.fusionConnected = function(){ show(type === 'klipper' ? 'klmsg' : 'msg', 'ok', 'Connected! Opening the printer…'); };
 
-  if (type === 'klipper') $('kl').classList.remove('hide');
-  else { $('ff').classList.remove('hide'); if (q.get('auto') !== '0') setTimeout(discover, 400); else $('found').innerHTML = '<div class="hint">Click Search to look for your printer.</div>'; }
+  // ---- Snapmaker account
+  var smDevs = [];
+  function smLogin(){ spin('spin6', true); hideMsg('smcmsg'); send({command:'fusion_sm_login'}); }
+  function renderSm(){
+    if (!smDevs.length) { $('sm_devs').innerHTML = '<div class="hint">No printers on this account yet. Add the U1 to your account in Snapmaker Orca or the Snapmaker app first.</div>'; return; }
+    $('sm_devs').innerHTML = smDevs.map(function(p, i){
+      return '<div class="dev" onclick="pickSm('+i+')"><span class="dot'+(p.online?' on':'')+'"></span><div><div class="n">'+esc(p.name || 'Snapmaker printer')+'</div><div class="d">'+esc([p.model, p.ip || 'no IP shared yet', p.sn].filter(Boolean).join('  •  '))+'</div></div></div>';
+    }).join('');
+  }
+  window.pickSm = function(i){
+    var p = smDevs[i];
+    if (!p) return;
+    if (!p.ip) { tab('lan'); $('klip').focus(); return show('klmsg','err','Snapmaker didn\'t share this printer\'s address. Type the IP from the printer\'s screen.'); }
+    $('klip').value = p.ip; tab('lan'); connectKl();
+  };
+
+  // ---- replies from Fusion
+  window.fusionConnectFailed = function(msg){
+    $('go').disabled = false; $('klgo').disabled = false; $('ffc_go').disabled = ffPick === null;
+    spin('spin2', false); spin('spin3', false); spin('spin5', false);
+    show(cur === 'cloud' && type !== 'klipper' ? 'ffcmsg' : (type === 'klipper' ? 'klmsg' : 'msg'), 'err', msg || 'Could not connect.');
+  };
+  window.fusionConnected = function(){ show(cur === 'cloud' && type !== 'klipper' ? 'ffcmsg' : (type === 'klipper' ? 'klmsg' : 'msg'), 'ok', 'Connected! Opening the printer…'); };
+  // {kind, available, signedIn, account, error}
+  window.fusionCloud = function(s){
+    spin('spin4', false); spin('spin6', false); $('ff_go').disabled = false;
+    if (s.kind === 'ff') {
+      $('ffc_missing').classList.toggle('hide', !!s.available);
+      $('ffc_login').classList.toggle('hide', !s.available || s.signedIn);
+      $('ffc_list').classList.toggle('hide', !s.available || !s.signedIn);
+      if (!s.available) $('ffc_missing_text').textContent = s.error || 'Flashforge cloud is not available.';
+      if (s.signedIn) { $('ff_who').textContent = 'Signed in as ' + (s.account || 'your Flashforge account'); send({command:'fusion_cloud_devices', kind:'ff'}); }
+      if (s.error && s.available) show('ffcmsg','err', s.error); else hideMsg('ffcmsg');
+    } else {
+      $('smc_login').classList.toggle('hide', !!s.signedIn);
+      $('smc_list').classList.toggle('hide', !s.signedIn);
+      if (s.signedIn) { $('sm_who').textContent = 'Signed in' + (s.account ? ' as ' + s.account : ' to Snapmaker'); send({command:'fusion_cloud_devices', kind:'sm'}); }
+      if (s.error) show('smcmsg','err', s.error); else hideMsg('smcmsg');
+    }
+  };
+  window.fusionCloudDevices = function(kind, list){
+    spin('spin5', false); spin('spin7', false);
+    if (kind === 'ff') { ffDevs = list || []; ffPick = ffDevs.length === 1 ? 0 : null; $('ffc_go').disabled = ffPick === null; renderFf(); hideMsg('ffcmsg'); }
+    else { smDevs = list || []; renderSm(); hideMsg('smcmsg'); }
+  };
+  window.fusionCloudError = function(kind, msg){
+    spin('spin4', false); spin('spin5', false); spin('spin6', false); spin('spin7', false); $('ff_go').disabled = false;
+    show(kind === 'ff' ? 'ffcmsg' : 'smcmsg', 'err', msg || 'Something went wrong.');
+  };
+
+  onEnter('code', connect); onEnter('ip', function(){ $('serial').focus(); }); onEnter('serial', function(){ $('code').focus(); });
+  onEnter('klip', connectKl); onEnter('ff_email', function(){ $('ff_pw').focus(); }); onEnter('ff_pw', ffLogin);
+
+  if (type === 'klipper') {
+    $('t_cloud').textContent = 'Snapmaker account';
+    if (!isSnap) { $('tabs').classList.add('hide'); $('sm_hint').classList.add('hide'); }
+  } else {
+    $('t_cloud').textContent = 'Flashforge account';
+  }
+  tab(q.get('tab') === 'cloud' ? 'cloud' : 'lan');
+  if (type !== 'klipper') { if (q.get('auto') !== '0') setTimeout(discover, 400); else $('found').innerHTML = '<div class="hint">Click Search to look for your printer.</div>'; }
+  else setTimeout(function(){ $('klip').focus(); }, 300);
 </script>
 </body>
 </html>

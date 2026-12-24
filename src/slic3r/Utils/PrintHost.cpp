@@ -1,4 +1,5 @@
 #include "PrintHost.hpp"
+#include "FusionConnections.hpp"
 
 #include <vector>
 #include <thread>
@@ -34,6 +35,14 @@ PrintHost::~PrintHost() {}
 
 PrintHost* PrintHost::get_print_host(DynamicPrintConfig *config)
 {
+    // Solar3D Fusion: printers connected from the Device tab keep their connection in Fusion's settings
+    DynamicPrintConfig fusion_patched;
+    if (config != nullptr) {
+        fusion_patched = *config;
+        if (fusion_patch_connection(fusion_patched))
+            config = &fusion_patched; // the hosts copy what they need in their constructors
+    }
+
     PrinterTechnology tech = ptFFF;
 
     {

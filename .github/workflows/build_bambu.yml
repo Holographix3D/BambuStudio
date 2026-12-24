@@ -203,7 +203,7 @@ jobs:
         if: inputs.os == 'windows-latest'
         working-directory: ${{ github.workspace }}
         shell: cmd
-        run: '"C:/Program Files/7-Zip/7z.exe" a -tzip Solar3D_Fusion_Windows_${{ env.ver }}_portable.zip ${{ github.workspace }}/install-dir'
+        run: '"C:/Program Files/7-Zip/7z.exe" a -tzip Solar3D_Fusion_Windows_${{ env.ver }}_portable.zip ${{ github.workspace }}/install-dir/*'
 
       - name: Pack app ARM64
         if: inputs.os == 'windows-11-arm'
@@ -217,12 +217,14 @@ jobs:
       #   shell: cmd
       #   run: '"C:/Program Files/7-Zip/7z.exe" a -m0=lzma2 -mx9 Debug_PDB_${{ env.ver }}_for_developers_only.7z  *.pdb'
 
+      # Solar3D Fusion: uploaded as the zip itself (no zip inside a zip): one unzip on download
       - name: Upload artifacts Win zip
         if: inputs.os == 'windows-latest'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: Solar3D_Fusion_Windows_${{ env.ver }}_portable
           path: ${{ github.workspace }}/Solar3D_Fusion_Windows_${{ env.ver }}_portable.zip
+          archive: false
 
       - name: Upload artifacts Win ARM64 zip
         if: inputs.os == 'windows-11-arm'

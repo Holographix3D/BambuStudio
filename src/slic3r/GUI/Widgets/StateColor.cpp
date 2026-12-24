@@ -1,6 +1,7 @@
 #include "StateColor.hpp"
 #include <wx/gdicmn.h>
 #include <cmath>
+#include <algorithm>
 
 static bool gDarkMode = false;
 
@@ -62,41 +63,57 @@ std::map<wxColour, wxColour> const & StateColor::GetDarkMap()
 void StateColor::SetDarkMode(bool dark) { gDarkMode = dark; }
 
 // ---- Solar3D Fusion: the interface accent colour (Bambu green by default) ----
-static std::map<wxColour, wxColour> gAccentColors; // empty = Bambu green, no change
-
-static wxColour mix(const wxColour &a, const wxColour &b, double t)
+static wxColour mix_colour(const wxColour &a, const wxColour &b, double t)
 {
-    auto m = [t](unsigned char x, unsigned char y) { return (unsigned char) std::lround(x + (y - x) * t); };
+    t = std::max(0.0, std::min(1.0, t));
+    auto m = [t](unsigned char x, unsigned char y) { return (unsigned char) std::lround(x + (double(y) - double(x)) * t); };
     return wxColour(m(a.Red(), b.Red()), m(a.Green(), b.Green()), m(a.Blue(), b.Blue()), a.Alpha());
 }
+static std::map<wxColour, wxColour> gAccentColors; // empty = Bambu green, no change
+static wxColour                     gAccent;       // invalid = Bambu green
 
-void StateColor::SetAccent(const wxColour &accent)
+wxColour StateColor::CurrentAccent() { return gAccentColors.empty() ? wxColour() : gAccent; }
+
+wxColour StateColor::AccentMix(double towards_white)
+{
+    if (gAccentColors.empty()) return wxColour();
+    const wxColour white(255, 255, 255), black(0, 0, 0);
+    return towards_white >= 0 ? mix_colour(gAccent, white, towards_white) : mix_colour(gAccent, black, -towards_white);
+}
+
+
+void StateColor::SetAccent(const wxColour &accent_in)
 {
     gAccentColors.clear();
-    if (!accent.IsOk() || accent == ThemeColor::BrandGreen)
+    gAccent = wxColour();
+    if (!accent_in.IsOk())
         return;
+    const wxColour accent(accent_in.Red(), accent_in.Green(), accent_in.Blue()); // always opaque
+    if (accent == ThemeColor::BrandGreen)
+        return;
+    gAccent = accent;
     const wxColour white(255, 255, 255), black(0, 0, 0), dark_bg(45, 45, 49);
     // light mode
     gAccentColors[ThemeColor::BrandGreen]        = accent;
-    gAccentColors[ThemeColor::BrandGreenHovered] = mix(accent, white, 0.22);
-    gAccentColors[ThemeColor::BrandGreenPressed] = mix(accent, black, 0.22);
-    gAccentColors[ThemeColor::LightGreen]        = mix(accent, white, 0.92);
-    gAccentColors[wxColour("#EBF9F0")]           = mix(accent, white, 0.92);
-    gAccentColors[wxColour("#DBFDE7")]           = mix(accent, white, 0.85);
-    gAccentColors[wxColour("#D7E8DE")]           = mix(accent, white, 0.82);
+    gAccentColors[ThemeColor::BrandGreenHovered] = mix_colour(accent, white, 0.22);
+    gAccentColors[ThemeColor::BrandGreenPressed] = mix_colour(accent, black, 0.22);
+    gAccentColors[ThemeColor::LightGreen]        = mix_colour(accent, white, 0.92);
+    gAccentColors[wxColour("#EBF9F0")]           = mix_colour(accent, white, 0.92);
+    gAccentColors[wxColour("#DBFDE7")]           = mix_colour(accent, white, 0.85);
+    gAccentColors[wxColour("#D7E8DE")]           = mix_colour(accent, white, 0.82);
     // the dark-mode versions of the same greens
-    gAccentColors[wxColour("#21A452")]           = mix(accent, black, 0.06);
-    gAccentColors[wxColour("#37B865")]           = mix(accent, white, 0.18);
-    gAccentColors[wxColour("#1C8A46")]           = mix(accent, black, 0.22);
-    gAccentColors[wxColour("#283232")]           = mix(accent, dark_bg, 0.85);
-    gAccentColors[wxColour("#293F34")]           = mix(accent, dark_bg, 0.80);
-    gAccentColors[wxColour("#1F3529")]           = mix(accent, dark_bg, 0.80);
-    gAccentColors[wxColour("#1F2B27")]           = mix(accent, dark_bg, 0.85);
+    gAccentColors[wxColour("#21A452")]           = mix_colour(accent, black, 0.06);
+    gAccentColors[wxColour("#37B865")]           = mix_colour(accent, white, 0.18);
+    gAccentColors[wxColour("#1C8A46")]           = mix_colour(accent, black, 0.22);
+    gAccentColors[wxColour("#283232")]           = mix_colour(accent, dark_bg, 0.85);
+    gAccentColors[wxColour("#293F34")]           = mix_colour(accent, dark_bg, 0.80);
+    gAccentColors[wxColour("#1F3529")]           = mix_colour(accent, dark_bg, 0.80);
+    gAccentColors[wxColour("#1F2B27")]           = mix_colour(accent, dark_bg, 0.85);
 }
 
 wxColour StateColor::AccentFor(wxColour const &color)
 {
-    if (gAccentColors.empty())
+    if (gAccentColors.empty() || !color.IsOk())
         return color;
     wxColour key(color.Red(), color.Green(), color.Blue());
     auto it = gAccentColors.find(key);

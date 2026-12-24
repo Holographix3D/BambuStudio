@@ -140,6 +140,7 @@ arrangement::ArrangePolygon init_clamped_wipe_tower_pos(
 }
 
 namespace GUI {
+bool fusion_bed_picture_on_print_area(); // Solar3D Fusion: defined further down
 
 std::array<float, 4> PartPlate::SELECT_COLOR		= { 0.2666f, 0.2784f, 0.2784f, 1.0f }; //{ 0.4196f, 0.4235f, 0.4235f, 1.0f };
 std::array<float, 4> PartPlate::UNSELECT_COLOR		= { 0.82f, 0.82f, 0.82f, 1.0f };
@@ -659,7 +660,10 @@ void PartPlate::render_logo(bool bottom, bool render_cali)
             // canvas.request_extra_frame();
         }
         BoundingBoxf3 box_in_plate_origin;
-        if (calc_bed_3d_boundingbox(box_in_plate_origin)) {
+        if (fusion_bed_picture_on_print_area()) {
+            fusion_update_logo_for_print_area();
+        } else if (calc_bed_3d_boundingbox(box_in_plate_origin)) {
+            m_fusion_logo_valid = false;
             if ((m_cur_bed_boundingbox.center() - box_in_plate_origin.center()).norm() > 1.0f) {
 				set_logo_box_by_bed(box_in_plate_origin);
 			}
@@ -3531,6 +3535,42 @@ void PartPlate::generate_logo_polygon(ExPolygon &logo_polygon, const BoundingBox
 	}
 }
 
+// Solar3D Fusion: Bambu's bed pictures cover the whole bed model; the AD5X / U1 pictures (from the Flashforge and
+// Snapmaker slicers) are drawn for the print area, so they are fitted to it exactly.
+bool fusion_bed_picture_on_print_area()
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr)
+        return false;
+    Preset &printer = bundle->printers.get_edited_preset();
+    return !printer.is_bbl_vendor_preset(bundle);
+}
+
+void PartPlate::fusion_update_logo_for_print_area()
+{
+    const Pointfs &local = m_raw_shape.size() >= 3 ? m_raw_shape : m_partplate_list->m_shape;
+    BoundingBoxf bb;
+    for (const Vec2d &p : local) bb.merge(p);
+    if (!bb.defined || bb.size().x() < 1.0 || bb.size().y() < 1.0)
+        return;
+    if (m_fusion_logo_valid && (m_fusion_logo_bb.min - bb.min).norm() < 0.01 && (m_fusion_logo_bb.max - bb.max).norm() < 0.01)
+        return;
+    ExPolygon poly;
+    poly.contour.append({scale_(bb.min.x()), scale_(bb.min.y())});
+    poly.contour.append({scale_(bb.max.x()), scale_(bb.min.y())});
+    poly.contour.append({scale_(bb.max.x()), scale_(bb.max.y())});
+    poly.contour.append({scale_(bb.min.x()), scale_(bb.max.y())});
+    auto triangles = triangulate_expolygon_2f(poly, NORMALS_UP);
+    m_logo_triangles.reset();
+    if (!m_logo_triangles.init_model_from_poly(triangles, GROUND_Z + 0.01f)) {
+        BOOST_LOG_TRIVIAL(error) << "Fusion: unable to create the bed picture for the print area";
+        return;
+    }
+    m_fusion_logo_bb    = bb;
+    m_fusion_logo_valid = true;
+    m_cur_bed_boundingbox = BoundingBoxf3(); // a Bambu printer later fits its picture to its bed model again
+}
+
 void PartPlate::set_logo_box_by_bed(const BoundingBoxf3& box)
 {
     if (box.defined) {
@@ -3662,7 +3702,10 @@ bool PartPlate::set_shape(const Pointfs& shape, const Pointfs& exclude_areas, co
 				;
 			}
 			BoundingBoxf3 box_in_plate_origin;
-			if (calc_bed_3d_boundingbox(box_in_plate_origin)) {
+			m_fusion_logo_valid = false;
+			if (fusion_bed_picture_on_print_area()) {
+				fusion_update_logo_for_print_area();
+			} else if (calc_bed_3d_boundingbox(box_in_plate_origin)) {
 				if ((m_cur_bed_boundingbox.center() - box_in_plate_origin.center()).norm() > 1.0f) {
 					set_logo_box_by_bed(box_in_plate_origin);
 				}

@@ -1,4 +1,5 @@
 #include "BitmapCache.hpp"
+#include "Widgets/StateColor.hpp"
 
 #include "libslic3r/Utils.hpp"
 #include "../Utils/MacDarkMode.hpp"
@@ -6,6 +7,7 @@
 #include "GUI_Utils.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/nowide/cstdio.hpp>
 #include <boost/system/detail/error_code.hpp>
 #include <unordered_set>
@@ -332,13 +334,16 @@ wxBitmap* BitmapCache::load_svg(const std::string &light_bitmap_name, unsigned t
     const std::string dark_bitmap_name = dark_mode ? dark_version(light_bitmap_name) : "";
     const std::string bitmap_name      = dark_bitmap_name.empty() ? light_bitmap_name : dark_bitmap_name;
 
+    // Solar3D Fusion: Bambu green in icons and the logo follows the interface colour
+    const wxColour    fusion_accent = StateColor::CurrentAccent();
+    const std::string fusion_hex    = fusion_accent.IsOk() ? into_u8(fusion_accent.GetAsString(wxC2S_HTML_SYNTAX)) : "";
     std::string bitmap_key = bitmap_name + ( target_height !=0 ? 
                                            "-h" + std::to_string(target_height) : 
                                            "-w" + std::to_string(target_width))
                                          + (m_scale != 1.0f ? "-s" + float_to_string_decimal_point(m_scale) : "")
                                          + (dark_mode ? "-dm" : "")
                                          + (grayscale ? "-gs" : "")
-                                         + new_color;
+                                         + new_color + (fusion_hex.empty() ? "" : "-a" + fusion_hex);
 
     auto it = m_map.find(bitmap_key);
     if (it != m_map.end())
@@ -361,6 +366,17 @@ wxBitmap* BitmapCache::load_svg(const std::string &light_bitmap_name, unsigned t
     }
     if (!new_color.empty())
         replaces["\"#00AE42\""] = "\"" + new_color + "\"";
+    else if (!fusion_hex.empty()) {
+        replaces["\"#00AE42\""] = "\"" + fusion_hex + "\"";
+        replaces["\"#00ae42\""] = "\"" + fusion_hex + "\"";
+    }
+    if (!fusion_hex.empty() && (boost::starts_with(bitmap_name, "splash_logo") || boost::starts_with(bitmap_name, "BambuStudio"))) {
+        // the logo's gradient: a lighter and a darker shade of the colour
+        const std::string light = into_u8(StateColor::AccentMix(0.30).GetAsString(wxC2S_HTML_SYNTAX));
+        const std::string dark  = into_u8(StateColor::AccentMix(-0.40).GetAsString(wxC2S_HTML_SYNTAX));
+        replaces["\"#00D664\""] = "\"" + light + "\"";
+        replaces["\"#008080\""] = "\"" + dark + "\"";
+    }
 
      NSVGimage *image = nullptr;
     if (strstr(bitmap_name.c_str(), "printer_thumbnail") == NULL) {

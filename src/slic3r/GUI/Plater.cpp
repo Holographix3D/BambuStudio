@@ -122,6 +122,9 @@
 #include "GUI_Preview.hpp"
 #include "3DBed.hpp"
 #include "PartPlate.hpp"
+#include "slic3r/Utils/FusionConnections.hpp"
+#include "slic3r/Utils/FlashforgeCloud.hpp"
+#include "slic3r/Utils/FlashforgeHost.hpp"
 #include "Camera.hpp"
 #include "GCodeViewer.hpp"
 #include "IMSlider.hpp"
@@ -1263,15 +1266,18 @@ void Sidebar::priv::layout_printer(bool isBBL, NozzleLayout layout)
     m_previous_supports_multi_diameter = supports_multi_diameter;
     m_previous_multi_diameter_mode = supports_multi_diameter && current_multi_diameter_mode;
     diameter_btns->SetMultiDiameterMode(current_multi_diameter_mode);
+    // Solar3D Fusion: the AD5X / U1 get the same printer card as the Bambu printers (picture, plate type, Sync info)
+    const bool fusion_rich = !isBBL && plater && plater->sidebar().fusion_is_rich_printer();
+    const bool card_like   = isBBL || fusion_rich;
     // Printer - preset
     if (auto sizer = static_cast<wxBoxSizer *>(panel_printer_preset->GetSizer());
-            sizer == nullptr || isBBL != (sizer->GetOrientation() == wxVERTICAL)) {
+            sizer == nullptr || card_like != (sizer->GetOrientation() == wxVERTICAL)) {
         wxBoxSizer *hsizer_printer_btn = new wxBoxSizer(wxHORIZONTAL);
         hsizer_printer_btn->AddStretchSpacer(1);
         hsizer_printer_btn->Add(btn_edit_printer, 0);
         hsizer_printer_btn->Add(btn_connect_printer, 0, wxALIGN_CENTER | wxLEFT, FromDIP(4));
-        combo_printer->SetWindowStyle(combo_printer->GetWindowStyle() & ~wxALIGN_MASK | (isBBL ? wxALIGN_CENTER_HORIZONTAL : wxALIGN_RIGHT));
-        if (isBBL) {
+        combo_printer->SetWindowStyle(combo_printer->GetWindowStyle() & ~wxALIGN_MASK | (card_like ? wxALIGN_CENTER_HORIZONTAL : wxALIGN_RIGHT));
+        if (card_like) {
             wxBoxSizer *vsizer = new wxBoxSizer(wxVERTICAL);
             wxBoxSizer *hsizer = new wxBoxSizer(wxHORIZONTAL);
             hsizer->AddStretchSpacer(1);
@@ -1324,8 +1330,8 @@ void Sidebar::priv::layout_printer(bool isBBL, NozzleLayout layout)
         nozzle_card->DetachDiameterPanel(m_panel_printer_content);
 
     btn_connect_printer->Show(!isBBL);
-    btn_sync_printer->Show(isBBL);
-    panel_printer_bed->Show(isBBL);
+    btn_sync_printer->Show(card_like);
+    panel_printer_bed->Show(card_like);
     // One nozzle per extruder: diameter and flow are picked on the extruder groups.
     // A nozzle rack, or two single-nozzle extruders with the nozzle view: the nozzle card takes over.
     const bool dual_view = isBBL && layout == NozzleLayout::DualExtruder &&
@@ -6180,7 +6186,8 @@ void Sidebar::update_all_preset_comboboxes()
         p->combo_printer_bed->Enable();
     } else {
         p->btn_connect_printer->Show();
-        p->m_bpButton_ams_filament->Hide();
+        const bool fusion_rich = fusion_is_rich_printer();
+        p->m_bpButton_ams_filament->Show(fusion_rich); // Solar3D Fusion: filament sync from the AD5X IFS / U1
         reset_bed_type_combox_choices();
         p_mainframe->set_print_button_to_default(MainFrame::PrintSelectType::eSendGcode);
         auto cfg = preset_bundle.printers.get_edited_preset().config;
@@ -6201,8 +6208,14 @@ void Sidebar::update_all_preset_comboboxes()
             p_mainframe->load_printer_url(url);
         }
 
-        p->combo_printer_bed->SelectAndNotify(btPEI - 1);
-        p->combo_printer_bed->Disable();
+        if (fusion_rich) {
+            // Solar3D Fusion: the AD5X / U1 pick their plate type like the Bambu printers do
+            set_bed_by_curr_bed_type(wxGetApp().app_config);
+            p->combo_printer_bed->Enable();
+        } else {
+            p->combo_printer_bed->SelectAndNotify(btPEI - 1);
+            p->combo_printer_bed->Disable();
+        }
     }
     // AMS sync button visibility changed, relayout the filament title row
     p->adjust_filament_title_layout();
@@ -7749,6 +7762,10 @@ SyncResult Sidebar::run_sync_dialog(bool deferrable)
 
 void Sidebar::sync_ams_list(bool is_from_big_sync_btn)
 {
+    if (fusion_is_rich_printer()) {
+        fusion_sync_from_printer();
+        return;
+    }
     wxBusyCursor cursor;
     // Force load ams list
     auto obj = wxGetApp().getDeviceManager()->get_selected_machine();
@@ -8114,7 +8131,237 @@ bool Sidebar::is_multifilament()
     return p->combos_filament.size() > 1;
 }
 
+// ---------------- Solar3D Fusion: Sync info for the AD5X / U1 ----------------
+struct FusionSlot
+{
+    bool        loaded{false};
+    std::string type, colour;
+};
+
+static std::string fusion_norm_colour(std::string c)
+{
+    boost::trim(c);
+    if (!c.empty() && c[0] == '#') c = c.substr(1);
+    if (c.size() == 8) c = c.substr(0, 6); // RRGGBBAA
+    if (c.size() != 6 || !std::all_of(c.begin(), c.end(), [](char ch) { return isxdigit((unsigned char) ch) != 0; }))
+        return "";
+    return "#" + boost::to_upper_copy(c);
+}
+
+static bool fusion_truthy(const std::string &v) { return v == "true" || v == "1" || v == "True"; }
+
+// Flashforge /detail (also what the cloud gives): IFS slots, or the single spool
+static bool fusion_parse_ff_slots(const std::string &json, std::vector<FusionSlot> &slots, std::string &err)
+{
+    try {
+        std::stringstream ss(json);
+        boost::property_tree::ptree t;
+        boost::property_tree::read_json(ss, t);
+        const boost::property_tree::ptree &d = t.get_child_optional("detail") ? t.get_child("detail") : t;
+        if (auto infos = d.get_child_optional("matlStationInfo.slotInfos"); infos && !infos->empty() &&
+            fusion_truthy(d.get<std::string>("hasMatlStation", "true"))) {
+            for (const auto &it : *infos) {
+                const int id = it.second.get<int>("slotId", 0);
+                if (id < 1 || id > 16) continue;
+                if ((int) slots.size() < id) slots.resize(id);
+                FusionSlot &sl = slots[id - 1];
+                sl.loaded = fusion_truthy(it.second.get<std::string>("hasFilament", "false"));
+                sl.type   = boost::trim_copy(it.second.get<std::string>("materialName", ""));
+                sl.colour = fusion_norm_colour(it.second.get<std::string>("materialColor", ""));
+            }
+        } else {
+            FusionSlot sl;
+            sl.type   = boost::trim_copy(d.get<std::string>("rightFilamentType", ""));
+            sl.loaded = !sl.type.empty();
+            slots.push_back(sl);
+        }
+        return true;
+    } catch (const std::exception &e) {
+        err = std::string("The printer's answer couldn't be read: ") + e.what();
+        return false;
+    }
+}
+
+// Klipper (Snapmaker U1): print_task_config has a type, colour and "loaded" flag per toolhead
+static bool fusion_parse_kl_slots(const std::string &json, std::vector<FusionSlot> &slots, std::string &err)
+{
+    try {
+        std::stringstream ss(json);
+        boost::property_tree::ptree t;
+        boost::property_tree::read_json(ss, t);
+        auto ptc = t.get_child_optional("result.status.print_task_config");
+        if (!ptc) {
+            err = "This printer doesn't report its loaded filaments.";
+            return false;
+        }
+        auto list = [&](const char *key) {
+            std::vector<std::string> v;
+            if (auto c = ptc->get_child_optional(key))
+                for (const auto &it : *c) v.push_back(it.second.get_value<std::string>());
+            return v;
+        };
+        const auto types = list("filament_type"), subs = list("filament_sub_type"), rgba = list("filament_color_rgba"), exist = list("filament_exist");
+        const size_t n = std::max({types.size(), rgba.size(), exist.size()});
+        for (size_t i = 0; i < n && i < 16; ++i) {
+            FusionSlot sl;
+            sl.type   = i < types.size() ? boost::trim_copy(types[i]) : "";
+            sl.colour = i < rgba.size() ? fusion_norm_colour(rgba[i]) : "";
+            sl.loaded = i < exist.size() ? fusion_truthy(exist[i]) : !sl.type.empty();
+            if (sl.type.empty() || boost::iequals(sl.type, "NONE")) sl.loaded = false;
+            if (sl.loaded && i < subs.size() && !subs[i].empty() && !boost::iequals(subs[i], "NONE") && !boost::iequals(subs[i], "Basic"))
+                sl.type += " " + boost::trim_copy(subs[i]); // e.g. "PLA Silk"; matched loosely below
+            slots.push_back(sl);
+        }
+        return true;
+    } catch (const std::exception &e) {
+        err = std::string("The printer's answer couldn't be read: ") + e.what();
+        return false;
+    }
+}
+
+// a filament profile for a material name from the printer: the printer brand's own first, then Generic
+static std::string fusion_filament_for(const PresetBundle &bundle, const std::string &material)
+{
+    std::string m = boost::to_upper_copy(boost::trim_copy(material));
+    if (m.empty()) return "";
+    std::string base = m.substr(0, m.find_first_of(" -"));
+    const std::string vendor = boost::to_lower_copy(bundle.printers.get_edited_preset().config.opt_string("printer_model"));
+    const Preset *best = nullptr;
+    int best_score = -1;
+    for (const Preset &pr : bundle.filaments.get_presets()) {
+        if (!pr.is_compatible || !pr.is_visible) continue;
+        const std::string type = boost::to_upper_copy(pr.config.opt_string("filament_type", 0u));
+        int score = -1;
+        if (type == m) score = 20;
+        else if (type == base) score = 10;
+        else continue;
+        const std::string name = boost::to_lower_copy(pr.name);
+        if (!vendor.empty() && name.find(vendor.substr(0, vendor.find(' '))) != std::string::npos) score += 5; // "flashforge", "snapmaker"
+        else if (boost::starts_with(name, "generic")) score += 3;
+        if (m.find("SILK") != std::string::npos && name.find("silk") != std::string::npos) score += 4;
+        if (m.find("MATTE") != std::string::npos && name.find("matte") != std::string::npos) score += 4;
+        if (pr.is_system) score += 1;
+        if (score > best_score) { best_score = score; best = &pr; }
+    }
+    return best ? best->name : "";
+}
+
+bool Sidebar::fusion_is_rich_printer() const
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr) return false;
+    Preset &printer = bundle->printers.get_edited_preset();
+    if (printer.is_bbl_vendor_preset(bundle)) return false;
+    return fusion_is_flashforge(printer.config) || fusion_is_klipper(printer.config);
+}
+
+void Sidebar::fusion_sync_from_printer()
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr) return;
+    DynamicPrintConfig cfg = bundle->printers.get_edited_preset().config;
+    fusion_patch_connection(cfg);
+    const auto       *ht   = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    const std::string host = cfg.has("print_host") ? boost::trim_copy(cfg.opt_string("print_host")) : "";
+    if (host.empty() || ht == nullptr || (ht->value != htFlashforge && ht->value != htMoonraker)) {
+        MessageDialog dlg(this, _L("Connect this printer on the Device tab first. Sync then reads the filaments loaded in it."),
+                          _L("Sync info"), wxOK | wxCANCEL | wxICON_INFORMATION);
+        dlg.SetButtonLabel(wxID_OK, _L("Open Device tab"));
+        if (dlg.ShowModal() == wxID_OK && wxGetApp().mainframe) {
+            wxGetApp().mainframe->select_tab(size_t(MainFrame::tpMonitor));
+            wxGetApp().mainframe->fusion_show_device_page(true);
+        }
+        return;
+    }
+    const bool        ff   = ht->value == htFlashforge;
+    const std::string user = cfg.has("printhost_user") ? boost::trim_copy(cfg.opt_string("printhost_user")) : "";
+    const std::string key  = cfg.has("printhost_apikey") ? boost::trim_copy(cfg.opt_string("printhost_apikey")) : "";
+    if (ff && boost::istarts_with(host, "cloud:")) FlashforgeCloud::inst().load_saved_session();
+    if (btn_sync) btn_sync->Enable(false);
+    if (ams_btn) ams_btn->Enable(false);
+    BOOST_LOG_TRIVIAL(info) << "Fusion: Sync info from " << (ff ? "Flashforge " : "Klipper ") << host;
+    std::thread([this, ff, host, user, key]() {
+        std::vector<FusionSlot> slots;
+        std::string err, reply;
+        bool ok = false;
+        if (ff && boost::istarts_with(host, "cloud:")) {
+            ok = FlashforgeCloud::inst().device_detail_json(host.substr(6), reply, err);
+        } else if (ff) {
+            auto http = Http::post(FlashforgeHost::detail_url(host));
+            http.header("Content-Type", "application/json").set_post_body(FlashforgeHost::detail_body(user, key))
+                .timeout_connect(4).timeout_max(8)
+                .on_complete([&](std::string b, unsigned) { reply = b; ok = true; })
+                .on_error([&](std::string, std::string e, unsigned) { err = "Can't reach the printer: " + e; })
+                .perform_sync();
+        } else {
+            std::string base = host;
+            if (!boost::istarts_with(base, "http")) base = "http://" + base;
+            while (!base.empty() && base.back() == '/') base.pop_back();
+            auto http = Http::get(base + "/printer/objects/query?print_task_config");
+            http.timeout_connect(4).timeout_max(8)
+                .on_complete([&](std::string b, unsigned) { reply = b; ok = true; })
+                .on_error([&](std::string, std::string e, unsigned) { err = "Can't reach the printer: " + e; })
+                .perform_sync();
+        }
+        if (ok) ok = ff ? fusion_parse_ff_slots(reply, slots, err) : fusion_parse_kl_slots(reply, slots, err);
+        wxGetApp().CallAfter([this, ok, err, slots]() {
+            if (btn_sync) btn_sync->Enable(true);
+            if (ams_btn) ams_btn->Enable(true);
+            if (!ok) {
+                MessageDialog(this, from_u8(err), _L("Sync info"), wxOK | wxICON_WARNING).ShowModal();
+                return;
+            }
+            PresetBundle *b = wxGetApp().preset_bundle;
+            size_t highest = 0;
+            for (size_t i = 0; i < slots.size(); ++i)
+                if (slots[i].loaded) highest = i + 1;
+            if (highest == 0) {
+                MessageDialog(this, _L("The printer says no filament is loaded."), _L("Sync info"), wxOK | wxICON_INFORMATION).ShowModal();
+                return;
+            }
+            // never fewer filaments than the project already has (painted parts keep their filament numbers)
+            const size_t old_n = b->filament_presets.size();
+            const size_t n     = std::max(old_n, highest);
+            if (n > old_n) b->set_num_filaments((unsigned int) n);
+            auto *colour_opt = b->project_config.option<ConfigOptionStrings>("filament_colour");
+            auto *multi_opt  = b->project_config.option<ConfigOptionStrings>("filament_multi_colour");
+            wxString changed;
+            for (size_t i = 0; i < highest; ++i) {
+                const FusionSlot &sl = slots[i];
+                if (!sl.loaded) continue;
+                const Preset *cur = b->filaments.find_preset(b->filament_presets[i], false);
+                const std::string cur_type = cur ? boost::to_upper_copy(cur->config.opt_string("filament_type", 0u)) : "";
+                const std::string want     = boost::to_upper_copy(sl.type.substr(0, sl.type.find_first_of(" -")));
+                if (!sl.type.empty() && cur_type != boost::to_upper_copy(sl.type) && cur_type != want) {
+                    const std::string name = fusion_filament_for(*b, sl.type);
+                    if (!name.empty()) b->set_filament_preset(i, name);
+                }
+                if (!sl.colour.empty()) {
+                    if (colour_opt && i < colour_opt->values.size()) colour_opt->values[i] = sl.colour;
+                    if (multi_opt && i < multi_opt->values.size()) multi_opt->values[i] = sl.colour;
+                }
+                changed += wxString::Format("\n%d: %s %s", int(i + 1), from_u8(sl.type), from_u8(sl.colour));
+            }
+            // the Filament tab must not stay on a profile no slot uses
+            const auto &presets = b->filament_presets;
+            if (std::find(presets.begin(), presets.end(), b->filaments.get_edited_preset().name) == presets.end())
+                b->filaments.select_preset_by_name(presets.front(), false);
+            wxGetApp().plater()->on_filament_count_change(n);
+            for (auto &c : p->combos_filament)
+                c->update();
+            wxGetApp().plater()->update_filament_colors_in_full_config();
+            wxGetApp().plater()->on_config_change(b->full_config());
+            wxGetApp().plater()->set_plater_dirty(true);
+            BOOST_LOG_TRIVIAL(info) << "Fusion: synced " << highest << " filament slot(s) from the printer" << into_u8(changed);
+        });
+    }).detach();
+}
+
 void Sidebar::deal_btn_sync() {
+    if (fusion_is_rich_printer()) {
+        fusion_sync_from_printer();
+        return;
+    }
     m_begin_sync_printer_status = true;
     bool only_external_material;
     auto ok = p->sync_extruder_list(only_external_material, true);
@@ -11032,6 +11279,8 @@ public:
     bool        m_fusion_force_bed{false};
     bool        m_fusion_syncing{false};
     std::string m_fusion_prev_cur;
+    int         m_fusion_last_plate{-1}; // the plate the sidebar printer was last synced to
+    void        fusion_absorb_auto_changes(const std::string &just_selected);
     bool        fusion_before_printer_switch(const std::string &old_name, const std::string &new_name);
     void        fusion_after_printer_switch(bool multi, const std::string &new_name, bool aborted);
     void        fusion_rebuild_plates();
@@ -17359,6 +17608,12 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
             } else
                 update_objects_position_when_select_preset(fusion_do_select, &preset_switch_aborted);
             fusion_after_printer_switch(fusion_multi, preset_name, preset_switch_aborted);
+            if (!preset_switch_aborted && preset_bundle->printers.get_edited_preset().name == preset_name) {
+                fusion_absorb_auto_changes(preset_name);
+                const std::string just = preset_name;
+                wxGetApp().CallAfter([this, just]() { fusion_absorb_auto_changes(just); });
+                m_fusion_last_plate = partplate_list.get_curr_plate_index();
+            }
 
             if (preset_switch_aborted)
                 return;
@@ -20873,6 +21128,24 @@ void Plater::priv::on_plate_selected(SimpleEvent&)
 }
 
 // ---------------- Solar3D Fusion: a printer per plate ----------------
+// Right after a printer is selected, Bambu adjusts some of its values by itself (for example per-nozzle settings
+// resized to the printer's nozzle count). Those are taken into the selected profile in memory, so switching to
+// another plate later doesn't ask to save changes nobody made. Only straight after a switch, before the user
+// could change anything; user changes made later still get Bambu's question.
+void Plater::priv::fusion_absorb_auto_changes(const std::string &just_selected)
+{
+    PresetBundle *bundle = wxGetApp().preset_bundle;
+    if (bundle == nullptr || bundle->printers.get_edited_preset().name != just_selected || !bundle->printers.current_is_dirty())
+        return;
+    const std::vector<std::string> keys = bundle->printers.current_dirty_options();
+    BOOST_LOG_TRIVIAL(info) << "Fusion: printer profile \"" << just_selected << "\" adjusted itself after selecting it: "
+                            << boost::algorithm::join(keys, ", ");
+    bundle->printers.get_selected_preset().config = bundle->printers.get_edited_preset().config;
+    bundle->printers.update_saved_preset_from_current_preset();
+    if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
+        tab->update_dirty();
+}
+
 bool Plater::priv::fusion_before_printer_switch(const std::string &old_name, const std::string &new_name)
 {
     if (m_fusion_syncing || partplate_list.get_plate_count() <= 1 || old_name == new_name)
@@ -20939,15 +21212,41 @@ void Plater::priv::fusion_sync_printer_to_plate()
     if (name.empty() || name == bundle->printers.get_edited_preset().name || bundle->printers.find_preset(name, false) == nullptr)
         return;
     m_fusion_syncing = true;
+    bool switched = false;
     {
         wxBusyCursor busy;
         wxWindowUpdateLocker no_flicker(sidebar);
         if (Tab *tab = wxGetApp().get_tab(Preset::TYPE_PRINTER)) {
             tab->select_preset(name);
-            q->on_config_change(bundle->full_config());
+            switched = bundle->printers.get_edited_preset().name == name;
+            if (switched) {
+                fusion_absorb_auto_changes(name);
+                q->on_config_change(bundle->full_config());
+            }
         }
     }
+    if (!switched) {
+        // The switch was cancelled (for example in Bambu's "save changes?" window). Go back to a plate that has the
+        // sidebar's printer, so no plate ever shows another plate's printer.
+        const std::string now = bundle->printers.get_edited_preset().name;
+        const int count = partplate_list.get_plate_count();
+        int back = -1;
+        if (m_fusion_last_plate >= 0 && m_fusion_last_plate < count && partplate_list.get_plate(m_fusion_last_plate) &&
+            partplate_list.get_plate(m_fusion_last_plate)->fusion_printer_name() == now)
+            back = m_fusion_last_plate;
+        for (int i = 0; back < 0 && i < count; ++i)
+            if (PartPlate *pl = partplate_list.get_plate(i); pl && pl->fusion_printer_name() == now)
+                back = i;
+        if (back >= 0 && back != partplate_list.get_curr_plate_index())
+            q->select_plate(back);
+        m_fusion_syncing = false;
+        if (view3D)
+            if (auto *canvas = view3D->get_canvas3d()) canvas->set_as_dirty();
+        return;
+    }
     m_fusion_syncing = false;
+    m_fusion_last_plate = partplate_list.get_curr_plate_index();
+    wxGetApp().CallAfter([this, name]() { fusion_absorb_auto_changes(name); });
     partplate_list.fusion_rebuild_shapes();
     if (view3D)
         if (auto *canvas = view3D->get_canvas3d()) canvas->set_as_dirty();
