@@ -24,12 +24,26 @@ jobs:
       ver_pure:
 
     steps:
+      # Solar3D Fusion: plain git instead of actions/checkout, so the build also runs when the repository
+      # only allows its own actions. Windows gets the full history so file dates can be set from git.
       - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          lfs: 'true'
-          # Solar3D Fusion: full history so file dates can be set from git (lets unchanged files skip recompiling)
-          fetch-depth: ${{ startsWith(inputs.os, 'windows-latest') && '0' || '1' }}
+        shell: bash
+        env:
+          FUSION_TOKEN: ${{ github.token }}
+          FUSION_FULL_HISTORY: ${{ startsWith(inputs.os, 'windows-latest') }}
+        run: |
+          set -euo pipefail
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$FUSION_TOKEN" | base64 | tr -d '\n')"
+          git config --global --add safe.directory "$(pwd)"
+          git init -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if [ "${FUSION_FULL_HISTORY:-false}" = "true" ]; then
+            git -c "http.extraheader=$auth" fetch -q --no-tags origin "$GITHUB_SHA"
+          else
+            git -c "http.extraheader=$auth" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          fi
+          git checkout -q --force "$GITHUB_SHA"
+          git log -1 --format='Checked out %h %s'
 
       # Solar3D Fusion: reuse the last build's compiled files. Restored before the deps cache so the deps
       # stay the most recently used cache (GitHub drops the least recently used one when full).
@@ -37,7 +51,7 @@ jobs:
         if: inputs.os == 'windows-latest'
         id: winbuild
         continue-on-error: true
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/cache/restore
         with:
           path: ${{ github.workspace }}/build
           key: fusion-win-build-${{ github.sha }}
@@ -62,7 +76,7 @@ jobs:
           exit 0
 
       - name: load cached deps
-        uses: actions/cache@v5
+        uses: ./.github/actions/cache
         with:
           path: ${{ inputs.cache-path }}
           key: ${{ inputs.cache-key }}
@@ -139,7 +153,7 @@ jobs:
 
       - name: Upload artifacts mac
         if: inputs.os == 'macos-15-intel' || inputs.os == 'macos-15' || inputs.os == 'macos-26'
-        uses: actions/upload-artifact@v6
+        uses: ./.github/actions/upload-artifact
         with:
           name: BambuStudio_Mac_${{inputs.arch}}_${{ env.ver }}
           path: ${{ github.workspace }}/BambuStudio_Mac_${{inputs.arch}}_${{ env.ver }}.zip
@@ -147,7 +161,7 @@ jobs:
   # Windows
       - name: setup MSVC
         if: startsWith(inputs.os, 'windows')
-        uses: microsoft/setup-msbuild@v2
+        uses: ./.github/actions/setup-msbuild
 
       - name: Install nsis and pkgconfig
         if: startsWith(inputs.os, 'windows')
@@ -169,7 +183,7 @@ jobs:
       - name: Save Windows build for next time
         if: always() && inputs.os == 'windows-latest'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: ./.github/actions/cache/save
         with:
           path: ${{ github.workspace }}/build
           key: fusion-win-build-${{ github.sha }}-${{ github.run_attempt }}
@@ -220,7 +234,7 @@ jobs:
       # Solar3D Fusion: uploaded as the zip itself (no zip inside a zip): one unzip on download
       - name: Upload artifacts Win zip
         if: inputs.os == 'windows-latest'
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-artifact
         with:
           name: Solar3D_Fusion_Windows_${{ env.ver }}_portable
           path: ${{ github.workspace }}/Solar3D_Fusion_Windows_${{ env.ver }}_portable.zip
@@ -228,7 +242,7 @@ jobs:
 
       - name: Upload artifacts Win ARM64 zip
         if: inputs.os == 'windows-11-arm'
-        uses: actions/upload-artifact@v6
+        uses: ./.github/actions/upload-artifact
         with:
           name: BambuStudio_Windows_${{ env.ver }}_${{ inputs.arch }}_portable
           path: ${{ github.workspace }}/BambuStudio_Windows_${{ env.ver }}_${{ inputs.arch }}_portable.zip
@@ -263,7 +277,7 @@ jobs:
 
       - name: Upload artifacts Ubuntu
         if: ${{ ! env.ACT && (inputs.os == 'ubuntu-22.04' || inputs.os == 'ubuntu-24.04' || inputs.os == 'ubuntu-26.04') }}
-        uses: actions/upload-artifact@v6
+        uses: ./.github/actions/upload-artifact
         with:
           name: BambuStudio_${{inputs.os}}_${{ env.ver }}
           path: './build/Bambu_Studio_${{inputs.os}}_${{ env.ver }}.AppImage'

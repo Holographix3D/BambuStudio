@@ -22,11 +22,26 @@ jobs:
       cache-path: ${{ steps.set_outputs.outputs.cache-path }}
       valid-cache: ${{ steps.cache_deps.outputs.cache-hit }}
     steps:
+      # Solar3D Fusion: plain git instead of actions/checkout, so the build also runs when the repository
+      # only allows its own actions
       - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          lfs: 'true'
-        
+        shell: bash
+        env:
+          FUSION_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$FUSION_TOKEN" | base64 | tr -d '\n')"
+          git config --global --add safe.directory "$(pwd)"
+          git init -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if [ "${FUSION_FULL_HISTORY:-false}" = "true" ]; then
+            git -c "http.extraheader=$auth" fetch -q --no-tags origin "$GITHUB_SHA"
+          else
+            git -c "http.extraheader=$auth" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          fi
+          git checkout -q --force "$GITHUB_SHA"
+          git log -1 --format='Checked out %h %s'
+
       - name: set outputs
         id: set_outputs
         env:
@@ -41,7 +56,7 @@ jobs:
             
       - name: load cache
         id: cache_deps
-        uses: actions/cache@v5
+        uses: ./.github/actions/cache
         with:
           path: ${{ steps.set_outputs.outputs.cache-path }}
           key: ${{ steps.set_outputs.outputs.cache-key }}

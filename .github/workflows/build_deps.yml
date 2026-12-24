@@ -30,20 +30,35 @@ jobs:
     steps:
 
       # Setup the environment
+      # Solar3D Fusion: plain git instead of actions/checkout, so the build also runs when the repository
+      # only allows its own actions
       - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          lfs: 'true'
+        shell: bash
+        env:
+          FUSION_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$FUSION_TOKEN" | base64 | tr -d '\n')"
+          git config --global --add safe.directory "$(pwd)"
+          git init -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if [ "${FUSION_FULL_HISTORY:-false}" = "true" ]; then
+            git -c "http.extraheader=$auth" fetch -q --no-tags origin "$GITHUB_SHA"
+          else
+            git -c "http.extraheader=$auth" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          fi
+          git checkout -q --force "$GITHUB_SHA"
+          git log -1 --format='Checked out %h %s'
 
       - name: load cached deps
-        uses: actions/cache@v5
+        uses: ./.github/actions/cache
         with:
           path: ${{ inputs.cache-path }}
           key: ${{ inputs.cache-key }}
 
       - name: setup dev on Windows
         if: startsWith(inputs.os, 'windows')
-        uses: microsoft/setup-msbuild@v2
+        uses: ./.github/actions/setup-msbuild
 
       - name: Get the date on Ubuntu and macOS
         if: ${{ !startsWith(inputs.os, 'windows') }}
@@ -183,7 +198,7 @@ jobs:
       # Upload Artifacts
       - name: Upload Mac ${{ inputs.arch }} artifacts
         if: inputs.os == 'macos-15-intel' || inputs.os == 'macos-15' || inputs.os == 'macos-26'
-        uses: actions/upload-artifact@v6
+        uses: ./.github/actions/upload-artifact
         with:
           name: BambuStudio_dep_mac_${{ inputs.arch }}_${{ env.date }}
           path: ${{ github.workspace }}/deps/BambuStudio_dep_mac_${{ inputs.arch }}*.tar.gz
@@ -195,21 +210,21 @@ jobs:
 
       - name: Upload Windows artifacts
         if: inputs.os == 'windows-latest'
-        uses: actions/upload-artifact@v6
+        uses: ./.github/actions/upload-artifact
         with:
           name: BambuStudio_dep_win64_${{ env.date }}
           path: ${{ github.workspace }}/deps/build/BambuStudio_dep*.zip
 
       - name: Upload Windows ARM64/ARM64EC artifacts
         if: inputs.os == 'windows-11-arm'
-        uses: actions/upload-artifact@v6
+        uses: ./.github/actions/upload-artifact
         with:
           name: BambuStudio_dep_win-${{ inputs.arch }}_${{ env.date }}
           path: ${{ github.workspace }}/deps/build/BambuStudio_dep*.zip
 
       - name: Upload Ubuntu artifacts
         if: ${{ ! env.ACT && (inputs.os == 'ubuntu-22.04' || inputs.os == 'ubuntu-24.04' || inputs.os == 'ubuntu-26.04') }}
-        uses: actions/upload-artifact@v6
+        uses: ./.github/actions/upload-artifact
         with:
           name: BambuStudio_dep_${{ inputs.os }}_${{ env.date }}
           path: ${{ github.workspace }}/deps/build/BambuStudio_dep_${{ inputs.os }}_*.tar.gz
