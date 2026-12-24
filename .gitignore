@@ -50,3 +50,6 @@ resources/web/device_page_html/
 
 # compare-pages.mjs screenshot / report output
 src/slic3r/GUI/DeviceWeb/DeviceWebHtml/tools/out/
+# Solar3D Fusion: the build actions kept in this repository need their built dist/ files
+!.github/actions/*/dist/
+!.github/actions/*/dist/**
