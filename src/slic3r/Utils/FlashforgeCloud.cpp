@@ -261,14 +261,27 @@ bool FlashforgeCloud::sign_in(const std::string &email, const std::string &passw
 
 void FlashforgeCloud::load_saved_session()
 {
-    // main thread only (reads Fusion's settings)
-    std::lock_guard<std::recursive_mutex> lock(m_mutex);
-    if (m_session_loaded || !wxThread::IsMain()) return;
+    // main thread only (reads Fusion's settings). Uses its own small lock, so it never waits for an upload.
+    if (!wxThread::IsMain()) return;
+    std::lock_guard<std::mutex> lock(m_saved_mutex);
+    if (m_session_loaded) return;
     m_session_loaded = true;
     if (AppConfig *app = GUI::wxGetApp().app_config) {
-        if (m_refresh.empty()) m_refresh = app->get("fusion_ff_refresh");
-        if (m_email.empty()) m_email = app->get("fusion_ff_email");
+        m_saved_refresh = app->get("fusion_ff_refresh");
+        m_saved_email   = app->get("fusion_ff_email");
     }
+}
+
+bool FlashforgeCloud::signed_in() const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    return !m_access.empty();
+}
+
+std::string FlashforgeCloud::account_name() const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    return m_nick.empty() ? m_email : m_nick;
 }
 
 bool FlashforgeCloud::restore_session(std::string &err)
@@ -276,6 +289,11 @@ bool FlashforgeCloud::restore_session(std::string &err)
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (signed_in()) return true;
     load_saved_session();
+    {
+        std::lock_guard<std::mutex> saved(m_saved_mutex);
+        if (m_refresh.empty()) m_refresh = m_saved_refresh;
+        if (m_email.empty()) m_email = m_saved_email;
+    }
     if (m_refresh.empty()) { err = "Not signed in to Flashforge."; return false; }
     if (!load_locked(err)) return false;
     if (!refresh_locked(err)) return false;
@@ -304,6 +322,12 @@ bool FlashforgeCloud::refresh_locked(std::string &err)
 
 void FlashforgeCloud::save_tokens_locked()
 {
+    {
+        std::lock_guard<std::mutex> saved(m_saved_mutex);
+        m_saved_refresh  = m_refresh;
+        m_saved_email    = m_email;
+        m_session_loaded = true;
+    }
     persist({{"fusion_ff_refresh", m_refresh}, {"fusion_ff_email", m_email}});
 }
 
@@ -346,6 +370,11 @@ void FlashforgeCloud::sign_out()
     m_access.clear(); m_refresh.clear(); m_uid.clear(); m_nick.clear();
     m_devices.clear();
     m_job_ids.clear();
+    {
+        std::lock_guard<std::mutex> saved(m_saved_mutex);
+        m_saved_refresh.clear();
+        m_session_loaded = true;
+    }
     persist({{"fusion_ff_refresh", ""}});
 }
 

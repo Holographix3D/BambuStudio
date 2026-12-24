@@ -6207,6 +6207,9 @@ void Sidebar::update_all_preset_comboboxes()
 
             p_mainframe->load_printer_url(url);
         }
+        // Solar3D Fusion: printers connected on the Device tab have no address in the profile; refresh an open Device tab
+        if (fusion_rich && url.empty() && p_mainframe->is_printer_view())
+            p_mainframe->fusion_show_device_page();
 
         if (fusion_rich) {
             // Solar3D Fusion: the AD5X / U1 pick their plate type like the Bambu printers do

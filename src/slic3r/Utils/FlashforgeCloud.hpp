@@ -32,8 +32,8 @@ public:
     bool        restore_session(std::string &err); // uses the saved refresh token
     void        load_saved_session();               // reads the saved sign-in (call on the main thread)
     void        sign_out();
-    bool        signed_in() const { return !m_access.empty(); }
-    std::string account_name() const { return m_nick.empty() ? m_email : m_nick; }
+    bool        signed_in() const;
+    std::string account_name() const;
 
     bool list_devices(std::vector<Device> &out, std::string &err);
     // the printer's status as the same JSON the LAN /detail call returns: {"code":0,"detail":{...}}
@@ -59,6 +59,8 @@ private:
     bool        m_loaded{false};
     bool        m_load_tried{false};
     bool        m_session_loaded{false};
+    std::mutex  m_saved_mutex;                  // guards the saved sign-in below (never held for long)
+    std::string m_saved_refresh, m_saved_email; // read from Fusion's settings on the main thread
     std::string m_load_error;
     std::string m_lib_path, m_version;
 
