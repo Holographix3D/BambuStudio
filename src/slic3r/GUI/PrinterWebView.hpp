@@ -86,7 +86,7 @@ private:
     wxTimer     m_cam_timer;
     int         m_cam_gen{0};
     std::string m_cam_mode;   // "" (looking), "stream", "frames", "none"
-    std::string m_cam_url, m_cam_pw, m_cam_salt, m_cam_base, m_cam_ip;
+    std::string m_cam_url, m_cam_pw, m_cam_salt, m_cam_sn, m_cam_base, m_cam_ip;
     int         m_cam_iterations{0};
     bool        m_cam_monitor{false}; // the U1's camera, turned on with camera.start_monitor
     long long   m_cam_started{0};

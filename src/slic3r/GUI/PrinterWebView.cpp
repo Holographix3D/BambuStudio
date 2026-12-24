@@ -299,6 +299,7 @@ struct FusionCam
 {
     std::string mode;   // "stream" (an MJPEG address the page shows itself), "frames" (pictures fetched here), "none"
     std::string url, pw, salt;
+    std::string sn;     // the printer's serial number (part of the U1's picture key)
     int         iterations{0};
     bool        monitor{false};
 };
@@ -420,6 +421,21 @@ bool moonraker_webcam(const std::string &base, const std::string &ip, FusionCam 
     return false;
 }
 
+// the printer's serial number, as Snapmaker's app reads it (machine.system_info -> product_info)
+std::string snapmaker_serial(const std::string &base)
+{
+    std::string body;
+    if (!http_get(base + "/machine/system_info", body)) return "";
+    try {
+        pt::ptree t;
+        std::stringstream ss(body);
+        pt::read_json(ss, t);
+        return no_null(t.get<std::string>("result.system_info.product_info.serial_number", ""));
+    } catch (...) {
+        return "";
+    }
+}
+
 // The Snapmaker U1's own camera: turned on with camera.start_monitor, then a picture at /server/files/camera/...
 bool snapmaker_monitor(const std::string &base, const std::string &ip, FusionCam &cam)
 {
@@ -455,6 +471,7 @@ bool snapmaker_monitor(const std::string &base, const std::string &ip, FusionCam
             cam.pw         = no_null(r->get<std::string>("pw", ""));
             cam.salt       = no_null(r->get<std::string>("salt", ""));
             cam.iterations = r->get<int>("iterations", 0);
+            if (cam.sn.empty()) cam.sn = snapmaker_serial(base);
             return true;
         } catch (...) {}
     }
@@ -469,29 +486,24 @@ void snapmaker_monitor_stop(const std::string &base, const std::string &ip)
         http_post_json("http://" + ip + ":7125/camera/stop_monitor", "{\"domain\":\"lan\"}", body, 4);
 }
 
-// The U1 may send its pictures encrypted (as Snapmaker's app expects): AES-256-CBC after a 16-byte header, with the
-// key and IV from PBKDF2-HMAC-SHA256 of the password and salt the printer gave out.
-bool snapmaker_decrypt(const std::string &data, const std::string &pw, const std::string &salt_hex, int iterations, std::string &out)
+// The U1 may send its pictures encrypted, as Snapmaker's app expects: AES-256-CBC after a 16-byte header, with the key
+// and IV (48 bytes) from PBKDF2-HMAC-SHA256. Newer firmware: password = serial number + the "pw" the printer gave out,
+// salt = its "salt" (hex), its "iterations". Older firmware: password = serial number + a fixed text, fixed salt, 983 rounds.
+bool aes_picture(const std::string &data, const std::string &password, const std::vector<unsigned char> &salt, int iterations, std::string &out)
 {
-    if (data.size() <= 16 || pw.empty() || salt_hex.empty() || iterations <= 0) return false;
-    static std::mutex                                  key_mutex;
+    if (data.size() <= 16 || password.empty() || salt.empty() || iterations <= 0) return false;
+    static std::mutex                                        key_mutex;
     static std::map<std::string, std::vector<unsigned char>> keys;
+    const std::string id = password + "|" + std::string(salt.begin(), salt.end()) + "|" + std::to_string(iterations);
     std::vector<unsigned char> kiv;
-    const std::string id = pw + "|" + salt_hex + "|" + std::to_string(iterations);
     {
         std::lock_guard<std::mutex> lock(key_mutex);
         auto it = keys.find(id);
         if (it != keys.end()) kiv = it->second;
     }
     if (kiv.empty()) {
-        std::string hex;
-        for (char c : salt_hex) if (isxdigit((unsigned char) c)) hex += c;
-        if (boost::istarts_with(salt_hex, "0x")) hex = hex.substr(1); // the "0" of "0x" was kept above, the "x" wasn't
-        if (hex.size() % 2) hex = "0" + hex;
-        std::vector<unsigned char> salt;
-        for (size_t i = 0; i + 1 < hex.size(); i += 2) salt.push_back((unsigned char) std::stoi(hex.substr(i, 2), nullptr, 16));
         kiv.resize(48);
-        if (PKCS5_PBKDF2_HMAC(pw.data(), (int) pw.size(), salt.data(), (int) salt.size(), iterations, EVP_sha256(), 48, kiv.data()) != 1)
+        if (PKCS5_PBKDF2_HMAC(password.data(), (int) password.size(), salt.data(), (int) salt.size(), iterations, EVP_sha256(), 48, kiv.data()) != 1)
             return false;
         std::lock_guard<std::mutex> lock(key_mutex);
         if (keys.size() > 8) keys.clear();
@@ -522,6 +534,34 @@ bool snapmaker_decrypt(const std::string &data, const std::string &pw, const std
     return is_picture(out);
 }
 
+std::vector<unsigned char> hex_bytes(const std::string &text)
+{
+    std::string hex;
+    std::string t = text;
+    if (boost::istarts_with(t, "0x")) t = t.substr(2);
+    for (char c : t) if (isxdigit((unsigned char) c)) hex += c;
+    if (hex.size() % 2) hex = "0" + hex;
+    std::vector<unsigned char> out;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) out.push_back((unsigned char) std::stoi(hex.substr(i, 2), nullptr, 16));
+    return out;
+}
+
+bool snapmaker_decrypt(const std::string &data, const FusionCam &cam, std::string &out)
+{
+    // newer firmware: the printer's own password and salt
+    if (!cam.pw.empty() && !cam.salt.empty() && cam.iterations > 0) {
+        const std::vector<unsigned char> salt = hex_bytes(cam.salt);
+        if (!cam.sn.empty() && aes_picture(data, cam.sn + cam.pw, salt, cam.iterations, out)) return true;
+        if (aes_picture(data, cam.pw, salt, cam.iterations, out)) return true;
+    }
+    // older firmware
+    if (!cam.sn.empty()) {
+        static const std::vector<unsigned char> old_salt = {149, 92, 52, 243, 91, 38, 72, 68};
+        if (aes_picture(data, cam.sn + "kN2C6si0OK98p7IibGmJ1bQxY9PLWRQi94mPCxqUVgSr5w6YGGXGBaF5bKb", old_salt, 983, out)) return true;
+    }
+    return false;
+}
+
 bool fetch_frame(const FusionCam &cam, std::string &picture)
 {
     static std::atomic<unsigned> counter{0};
@@ -531,7 +571,7 @@ bool fetch_frame(const FusionCam &cam, std::string &picture)
     if (!http_get(url, body, 6) || body.size() < 4) return false;
     if (is_picture(body)) { picture = std::move(body); return true; }
     std::string out;
-    if (snapmaker_decrypt(body, cam.pw, cam.salt, cam.iterations, out)) { picture = std::move(out); return true; }
+    if (snapmaker_decrypt(body, cam, out)) { picture = std::move(out); return true; }
     return false;
 }
 
@@ -624,6 +664,7 @@ void PrinterWebView::start_camera()
             self->m_cam_url        = cam.url;
             self->m_cam_pw         = cam.pw;
             self->m_cam_salt       = cam.salt;
+            self->m_cam_sn         = cam.sn;
             self->m_cam_iterations = cam.iterations;
             self->m_cam_monitor    = cam.monitor;
             self->m_cam_started    = now_seconds();
@@ -649,6 +690,7 @@ void PrinterWebView::stop_camera()
     m_cam_url.clear();
     m_cam_pw.clear();
     m_cam_salt.clear();
+    m_cam_sn.clear();
     m_cam_iterations = 0;
     m_cam_monitor    = false;
     m_cam_fails      = 0;
@@ -659,7 +701,7 @@ void PrinterWebView::poll_camera()
     if (m_cam_mode != "frames" || m_browser == nullptr || !IsShownOnScreen()) return;
     if (m_cam_busy->exchange(true)) return; // the last picture is still on its way
     FusionCam cam;
-    cam.mode = m_cam_mode; cam.url = m_cam_url; cam.pw = m_cam_pw; cam.salt = m_cam_salt;
+    cam.mode = m_cam_mode; cam.url = m_cam_url; cam.pw = m_cam_pw; cam.salt = m_cam_salt; cam.sn = m_cam_sn;
     cam.iterations = m_cam_iterations; cam.monitor = m_cam_monitor;
     // the U1 turns its camera off again unless it's asked to keep it on
     const bool        refresh = m_cam_monitor && now_seconds() - m_cam_started > 45;
@@ -672,6 +714,7 @@ void PrinterWebView::poll_camera()
         bool refreshed = false;
         if (refresh) {
             FusionCam fresh;
+            fresh.sn = cam.sn;
             if (snapmaker_monitor(base, ip, fresh)) { use = fresh; refreshed = true; }
         }
         std::string picture;
@@ -682,6 +725,7 @@ void PrinterWebView::poll_camera()
             if (!self || gen != self->m_cam_gen) return;
             if (refreshed) {
                 self->m_cam_url = use.url; self->m_cam_pw = use.pw; self->m_cam_salt = use.salt; self->m_cam_iterations = use.iterations;
+                self->m_cam_sn  = use.sn;
             }
             if (refresh) self->m_cam_started = now_seconds(); // tried; the next try in 45 s
             if (ok) {
