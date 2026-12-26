@@ -175,9 +175,21 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
+          # Solar3D Fusion: the printer page's web parts are copied into resources/, which the saved build doesn't include.
+          # Without their "already done" marks they are made again (they were missing from downloads made from a saved build).
+          Get-ChildItem build -Recurse -Include device_page.stamp,device_page_html.stamp,device_page_build,device_page_html_build -File -ErrorAction SilentlyContinue | Remove-Item -Force
           cd build
           cmake .. -G "Visual Studio 18 2026" -A X64 -DBBL_RELEASE_TO_PUBLIC=1 -DBBL_INTERNAL_TESTING=0 -DCMAKE_PREFIX_PATH="${{ github.workspace }}\deps\build\BambuStudio_dep\usr\local" -DCMAKE_INSTALL_PREFIX="../install-dir" -DCMAKE_BUILD_TYPE=Release -DWIN10SDK_PATH="C:/Program Files (x86)/Windows Kits/10/Include/10.0.22000.0"
           cmake --build . --target install --config Release -- -m
+
+      # Solar3D Fusion: never hand out a download with the printer page's Control section missing
+      - name: Check the printer page files
+        if: inputs.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          foreach ($f in "web/device_page/dist/index.html", "web/device_page_html/ams_hotend.html") {
+            if (-not (Test-Path "install-dir/resources/$f")) { Write-Output "::error::missing $f"; exit 1 }
+          }
 
       # Solar3D Fusion: keep the compiled files for next time (also when the build failed, so a fix only recompiles what changed)
       - name: Save Windows build for next time

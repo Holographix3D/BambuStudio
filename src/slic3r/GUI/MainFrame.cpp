@@ -2083,6 +2083,16 @@ bool MainFrame::can_print_3mf() const
     return true;
 }
 
+// Solar3D Fusion: a Flashforge or Klipper printer is selected, but it isn't connected yet
+bool MainFrame::fusion_needs_connection() const
+{
+    if (wxGetApp().preset_bundle == nullptr) return false;
+    PresetBundle &bundle = *wxGetApp().preset_bundle;
+    Preset       &preset = bundle.printers.get_edited_preset();
+    if (preset.is_bbl_vendor_preset(&bundle)) return false;
+    return (fusion_is_flashforge(preset.config) || fusion_is_klipper(preset.config)) && !can_send_gcode();
+}
+
 bool MainFrame::can_send_gcode() const
 {
     if (m_plater && !m_plater->model().objects.empty())
@@ -2394,6 +2404,16 @@ wxBoxSizer* MainFrame::create_side_tools()
     m_print_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
         {
             //this->m_plater->select_view_3D("Preview");
+            if ((m_print_select == eSendGcode || m_print_select == eUploadGcode) && fusion_needs_connection()) {
+                // Solar3D Fusion: say why it can't print yet, and go to the page that fixes it
+                MessageDialog dlg(this, _L("Connect your printer first: sign in to its account or add it from your network. Then press Print again."),
+                                  _L("No printer connected"), wxOK | wxCANCEL | wxICON_INFORMATION);
+                if (dlg.ShowModal() == wxID_OK) {
+                    fusion_show_setup_page(true);
+                    m_tabpanel->SetSelection(tpMonitor);
+                }
+                return;
+            }
             if (m_print_select == ePrintAll || m_print_select == ePrintPlate || m_print_select == ePrintMultiMachine)
             {
                 if (!m_plater->only_gcode_mode())
@@ -2756,7 +2776,7 @@ bool MainFrame::get_enable_print_status()
     {
         if (!current_plate->is_slice_result_valid())
             enable = false;
-        if (!can_send_gcode())
+        if (!can_send_gcode() && !fusion_needs_connection())
             enable = false;
         enable = enable && !is_all_plates;
     }
@@ -2764,7 +2784,7 @@ bool MainFrame::get_enable_print_status()
     {
         if (!current_plate->is_slice_result_valid())
             enable = false;
-        if (!can_send_gcode())
+        if (!can_send_gcode() && !fusion_needs_connection())
             enable = false;
         enable = enable && !is_all_plates;
     }
@@ -4687,7 +4707,7 @@ void MainFrame::set_print_button_to_default(PrintSelectType select_type)
         m_print_btn->SetLabel(_L("Print"));
         m_print_select = eSendGcode;
         if (m_print_enable)
-            m_print_enable = get_enable_print_status() && can_send_gcode();
+            m_print_enable = get_enable_print_status() && (can_send_gcode() || fusion_needs_connection());
         m_print_btn->Enable(m_print_enable);
         this->Layout();
     } else {
@@ -5171,6 +5191,8 @@ void MainFrame::update_ui_from_settings()
         m_plater->update_ui_from_settings();
     for (auto tab: wxGetApp().tabs_list)
         tab->update_ui_from_settings();
+    if (m_fusion_models) m_fusion_models->refresh_theme();     // Solar3D Fusion: light / dark mode
+    if (m_fusion_settings) m_fusion_settings->refresh_theme();
 }
 
 

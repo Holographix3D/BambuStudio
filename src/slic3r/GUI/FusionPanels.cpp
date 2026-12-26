@@ -5,6 +5,8 @@
 #include "Plater.hpp"
 #include "I18N.hpp"
 #include "Widgets/Button.hpp"
+#include "Widgets/CheckBox.hpp"
+#include "Widgets/ComboBox.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/StateColor.hpp"
 #include "Widgets/StaticBox.hpp"
@@ -18,8 +20,6 @@
 
 #include <wx/sizer.h>
 #include <wx/stattext.h>
-#include <wx/checkbox.h>
-#include <wx/choice.h>
 #include <wx/wrapsizer.h>
 #include <wx/colordlg.h>
 #include <wx/dirdlg.h>
@@ -48,6 +48,7 @@
 #include <cstdlib>
 #include <functional>
 #include <algorithm>
+#include <map>
 #include <wx/dcbuffer.h>
 #include <wx/bmpbuttn.h>
 #include "wxExtensions.hpp"
@@ -67,6 +68,15 @@ static bool fusion_opt(const std::string &key, bool def)
 }
 
 static const char *MODEL_EXTS[] = {".3mf", ".stl", ".obj", ".step", ".stp", ".amf", ".oltp"};
+
+// The colours of the Models and Fusion tabs. They are deliberately not in StateColor's light/dark tables: the app's
+// recolouring pass swaps the colours it knows, which turned light text black in dark mode. The tabs redraw themselves.
+static wxColour fusion_page_bg() { return wxGetApp().dark_mode() ? wxColour("#2B2B2F") : wxColour("#F2F3F5"); }
+static wxColour fusion_card_bg() { return wxGetApp().dark_mode() ? wxColour("#37373D") : wxColour("#FEFEFE"); }
+static wxColour fusion_nav_bg() { return wxGetApp().dark_mode() ? wxColour("#2B2B2F") : wxColour("#FEFEFE"); }
+static wxColour fusion_line() { return wxGetApp().dark_mode() ? wxColour("#4A4A52") : wxColour("#E3E5E9"); }
+static wxColour fusion_text() { return wxGetApp().dark_mode() ? wxColour("#F3F3F5") : wxColour("#252D2F"); }
+static wxColour fusion_muted() { return wxGetApp().dark_mode() ? wxColour("#B9BCC0") : wxColour("#666A6D"); }
 
 static std::string qenc(const std::string &v)
 {
@@ -129,6 +139,13 @@ std::string FusionModelsPanel::download_folder()
     return dir;
 }
 
+static const std::vector<std::string> &site_domains()
+{
+    static const std::vector<std::string> d = {"printables.com", "prusa3d.com", "thingiverse.com", "makerbot.com", "ultimaker.com", "thangs.com",
+                                               "cults3d.com", "myminifactory.com", "nexprint.com", "elegoo.com"};
+    return d;
+}
+
 void FusionModelsPanel::clear_site_sign_ins()
 {
     // the Models tab's sites (MakerWorld keeps the Bambu account sign-in, which the Home tab manages)
@@ -136,16 +153,35 @@ void FusionModelsPanel::clear_site_sign_ins()
         if (mf->m_fusion_models)
             for (wxWebView *v : mf->m_fusion_models->m_views)
                 if (v) WebView::RunScript(v, "try{localStorage.clear();sessionStorage.clear();}catch(e){}");
-    WebView::ClearSiteCookies({"printables.com", "prusa3d.com", "thingiverse.com", "makerbot.com", "thangs.com", "cults3d.com", "myminifactory.com", "nexprint.com"});
+    WebView::ClearSiteCookies(site_domains());
+}
+
+// ---- the sites' own logos: the icon each site publishes for browser tabs and bookmarks, saved after the first time ----
+static fs::path site_icon_path(const std::string &id) { return fs::path(data_dir()) / "fusion_site_icons" / (id + ".png"); }
+
+static const wxImage &site_icon(const std::string &id)
+{
+    static std::map<std::string, wxImage> cache;
+    auto it = cache.find(id);
+    if (it != cache.end() && it->second.IsOk()) return it->second;
+    wxImage    &img  = cache[id];
+    const wxString file = from_u8(site_icon_path(id).string());
+    if (wxFileExists(file)) {
+        wxLogNull quiet;
+        img.LoadFile(file, wxBITMAP_TYPE_PNG);
+        if (img.IsOk() && !img.HasAlpha()) img.InitAlpha();
+    }
+    return img;
 }
 
 // one entry of the site list on the left, drawn like the Home tab's menu
 class FusionNavItem : public wxPanel
 {
 public:
-    FusionNavItem(wxWindow *parent, const wxString &label, const wxColour &badge, const wxString &icon_name, std::function<void()> on_click)
+    FusionNavItem(wxWindow *parent, const wxString &label, const wxColour &badge, const wxString &icon_name, std::function<void()> on_click,
+                  const std::string &site_id = "")
         : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE)
-        , m_label(label), m_badge(badge), m_icon_name(icon_name), m_click(std::move(on_click))
+        , m_label(label), m_badge(badge), m_icon_name(icon_name), m_site(site_id), m_click(std::move(on_click))
     {
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetMinSize(wxSize(-1, FromDIP(44)));
@@ -156,13 +192,22 @@ public:
         Bind(wxEVT_LEFT_UP, [this](wxMouseEvent &) { if (m_click) m_click(); });
     }
     void set_selected(bool sel) { if (m_sel != sel) { m_sel = sel; Refresh(); } }
+    // the width the row needs for its whole label (in bold, as when it's selected)
+    int full_width()
+    {
+        int w = 0, h = 0;
+        GetTextExtent(m_label, &w, &h, nullptr, nullptr, &Label::Head_14);
+        return FromDIP(8 + 12 + 24 + 12) + w + FromDIP(12 + 8);
+    }
 
 private:
     wxString              m_label;
     wxColour              m_badge;
     wxString              m_icon_name;
+    std::string           m_site;
     std::function<void()> m_click;
     bool                  m_sel{false}, m_hover{false};
+    wxBitmap              m_logo;
 
     static wxColour mix(const wxColour &a, const wxColour &b, double t)
     {
@@ -181,7 +226,7 @@ private:
         const wxSize sz = GetClientSize();
         const int    pad = FromDIP(8);
         if (m_sel || m_hover) {
-            const wxColour fill = m_sel ? mix(accent, bg, dark ? 0.72 : 0.86) : (dark ? wxColour("#3A3A40") : wxColour("#F2F3F5"));
+            const wxColour fill = m_sel ? mix(accent, bg, dark ? 0.72 : 0.86) : (dark ? wxColour("#3E3E45") : wxColour("#F2F3F5"));
             dc.SetPen(*wxTRANSPARENT_PEN);
             dc.SetBrush(wxBrush(fill));
             dc.DrawRoundedRectangle(pad, FromDIP(2), sz.x - 2 * pad, sz.y - FromDIP(4), FromDIP(8));
@@ -191,8 +236,20 @@ private:
         const int y0   = (sz.y - icon) / 2;
         if (!m_icon_name.empty()) {
             const wxBitmap bmp = create_scaled_bitmap(into_u8(m_icon_name), this, 20, false,
-                                                      into_u8((m_sel ? accent : StateColor::darkModeColorFor(wxColour("#262E30"))).GetAsString(wxC2S_HTML_SYNTAX)));
+                                                      into_u8((m_sel ? accent : fusion_text()).GetAsString(wxC2S_HTML_SYNTAX)));
             dc.DrawBitmap(bmp, x + (icon - bmp.GetWidth()) / 2, (sz.y - bmp.GetHeight()) / 2, true);
+        } else if (!m_site.empty() && site_icon(m_site).IsOk()) {
+            // the site's logo; one with see-through edges gets a white tile, so dark logos show in dark mode too
+            const wxImage &logo = site_icon(m_site);
+            const bool     full = !logo.HasAlpha() || logo.GetAlpha(logo.GetWidth() / 2, 1) > 200;
+            const int      px   = full ? icon : icon - FromDIP(4);
+            if (!full) {
+                dc.SetPen(*wxTRANSPARENT_PEN);
+                dc.SetBrush(*wxWHITE_BRUSH);
+                dc.DrawRoundedRectangle(x, y0, icon, icon, FromDIP(6));
+            }
+            if (!m_logo.IsOk() || m_logo.GetWidth() != px) m_logo = wxBitmap(logo.Scale(px, px, wxIMAGE_QUALITY_HIGH));
+            dc.DrawBitmap(m_logo, x + (icon - px) / 2, y0 + (icon - px) / 2, true);
         } else {
             // a coloured badge with the site's first letter
             dc.SetPen(*wxTRANSPARENT_PEN);
@@ -207,16 +264,48 @@ private:
         }
         x += icon + FromDIP(12);
         dc.SetFont(m_sel ? Label::Head_14 : Label::Body_14);
-        dc.SetTextForeground(m_sel ? (dark ? mix(accent, *wxWHITE, 0.35) : mix(accent, *wxBLACK, 0.15)) : StateColor::darkModeColorFor(wxColour("#262E30")));
-        const wxSize ts = dc.GetTextExtent(m_label);
-        dc.DrawText(m_label, x, (sz.y - ts.y) / 2);
+        dc.SetTextForeground(m_sel ? (dark ? mix(accent, *wxWHITE, 0.35) : mix(accent, *wxBLACK, 0.15)) : fusion_text());
+        const wxString text = wxControl::Ellipsize(m_label, dc, wxELLIPSIZE_END, std::max(FromDIP(20), sz.x - x - FromDIP(12)));
+        const wxSize ts = dc.GetTextExtent(text);
+        dc.DrawText(text, x, (sz.y - ts.y) / 2);
     }
 };
+
+void FusionModelsPanel::fetch_site_icons()
+{
+    std::vector<std::pair<std::string, std::string>> want; // id, address of the site
+    for (const SiteInfo &s : all_sites())
+        if (!site_icon(s.id).IsOk()) want.emplace_back(s.id, s.id == "makerworld" ? "makerworld.com" : into_u8(s.url.AfterFirst('/').AfterFirst('/').BeforeFirst('/')));
+    if (want.empty()) return;
+    boost::system::error_code ec;
+    fs::create_directories(site_icon_path("x").parent_path(), ec);
+    wxWeakRef<FusionModelsPanel> self(this);
+    std::thread([self, want]() {
+        bool any = false;
+        for (const auto &w : want) {
+            std::string body;
+            auto        http = Http::get("https://www.google.com/s2/favicons?domain=" + w.second + "&sz=128");
+            http.timeout_connect(8).timeout_max(15)
+                .on_complete([&](std::string b, unsigned status) { if (status == 200) body = std::move(b); })
+                .on_error([](std::string, std::string, unsigned) {})
+                .perform_sync();
+            if (body.size() < 100 || body.compare(0, 4, "\x89PNG") != 0) continue;
+            boost::nowide::ofstream f(site_icon_path(w.first).string(), std::ios::binary);
+            f.write(body.data(), (std::streamsize) body.size());
+            any = any || f.good();
+        }
+        if (any)
+            wxTheApp->CallAfter([self]() {
+                if (self && self->m_nav) self->m_nav->Refresh(true);
+                if (self) for (FusionNavItem *i : self->m_items) i->Refresh();
+            });
+    }).detach();
+}
 
 FusionModelsPanel::FusionModelsPanel(wxWindow *parent)
     : wxPanel(parent, wxID_ANY)
 {
-    const wxColour bg = StateColor::darkModeColorFor(*wxWHITE);
+    const wxColour bg = fusion_nav_bg();
     SetBackgroundColour(bg);
     auto *top = new wxBoxSizer(wxHORIZONTAL);
 
@@ -227,9 +316,8 @@ FusionModelsPanel::FusionModelsPanel(wxWindow *parent)
     m_nav_sizer = new wxBoxSizer(wxVERTICAL);
     m_nav->SetSizer(m_nav_sizer);
     top->Add(m_nav, 0, wxEXPAND);
-    auto *line = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(1, -1));
-    line->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#EEEEEE")));
-    top->Add(line, 0, wxEXPAND);
+    m_line = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(1, -1));
+    top->Add(m_line, 0, wxEXPAND);
 
     // ---- the site, with a slim toolbar above it ----
     m_content = new wxPanel(this);
@@ -239,12 +327,8 @@ FusionModelsPanel::FusionModelsPanel(wxWindow *parent)
     m_toolbar = new wxPanel(m_content);
     m_toolbar->SetBackgroundColour(bg);
     auto *tb = new wxBoxSizer(wxHORIZONTAL);
-    const std::string icon_color = into_u8(StateColor::darkModeColorFor(wxColour("#262E30")).GetAsString(wxC2S_HTML_SYNTAX));
-    const std::string off_color  = into_u8(StateColor::darkModeColorFor(wxColour("#C0BABA")).GetAsString(wxC2S_HTML_SYNTAX));
-    auto make_btn = [this, bg, icon_color, off_color](const std::string &icon, const wxString &tip) {
-        auto *b = new wxBitmapButton(m_toolbar, wxID_ANY, create_scaled_bitmap(icon, this, 16, false, icon_color), wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
-        b->SetBitmapDisabled(create_scaled_bitmap(icon, this, 16, false, off_color));
-        b->SetBackgroundColour(bg);
+    auto make_btn = [this](const std::string &icon, const wxString &tip) {
+        auto *b = new wxBitmapButton(m_toolbar, wxID_ANY, create_scaled_bitmap(icon, this, 16), wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
         b->SetToolTip(tip);
         b->SetMinSize(wxSize(FromDIP(28), FromDIP(28)));
         return b;
@@ -264,10 +348,8 @@ FusionModelsPanel::FusionModelsPanel(wxWindow *parent)
     });
     m_title = new wxStaticText(m_toolbar, wxID_ANY, "");
     m_title->SetFont(Label::Head_14);
-    m_title->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#262E30")));
     m_status = new wxStaticText(m_toolbar, wxID_ANY, "");
     m_status->SetFont(Label::Body_12);
-    m_status->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
     tb->Add(m_back, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
     tb->Add(m_forward, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
     tb->Add(m_reload, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
@@ -279,16 +361,19 @@ FusionModelsPanel::FusionModelsPanel(wxWindow *parent)
     top->Add(m_content, 1, wxEXPAND);
     SetSizer(top);
 
-    build_nav();
+    refresh_theme();
     update_toolbar();
 
     // MakerWorld: when the Bambu account signs in or out, the page follows (as on the Home tab)
     m_login_timer.SetOwner(this);
     Bind(wxEVT_TIMER, [this](wxTimerEvent &) {
+        // every 20 s while the tab is open: the sites' sign-ins are kept for the next start
+        if (IsShownOnScreen() && ++m_ticks % 10 == 0 && m_current < m_sites.size() && m_sites[m_current].id != "makerworld")
+            WebView::KeepSiteSignIns(current_view(), site_domains());
         if (!IsShownOnScreen() || m_current >= m_sites.size() || m_sites[m_current].id != "makerworld" || m_mw_login < 0) return;
         NetworkAgent *agent = wxGetApp().getAgent();
         const int     now   = agent && agent->is_user_login() ? 1 : 0;
-        if (now != m_mw_login)
+        if (now != m_mw_login && m_mw_tries < 3)
             if (wxWebView *v = m_current < m_views.size() ? m_views[m_current] : nullptr) load_makerworld(v, now == 1);
     }, m_login_timer.GetId());
     m_login_timer.Start(2000);
@@ -296,11 +381,41 @@ FusionModelsPanel::FusionModelsPanel(wxWindow *parent)
     // the first site loads when the tab is first shown, so start-up stays fast
     Bind(wxEVT_SHOW, [this](wxShowEvent &e) {
         e.Skip();
-        if (e.IsShown() && !m_loaded) CallAfter([this]() { open_site(m_current); });
+        if (!e.IsShown()) return;
+        CallAfter([this]() {
+            refresh_theme();
+            m_mw_tries = 0;
+            if (!m_loaded) open_site(m_current);
+        });
     });
 }
 
 FusionModelsPanel::~FusionModelsPanel() { m_login_timer.Stop(); }
+
+void FusionModelsPanel::refresh_theme()
+{
+    const int dark = wxGetApp().dark_mode() ? 1 : 0;
+    if (dark == m_dark) return;
+    m_dark = dark;
+    const wxColour bg = fusion_nav_bg();
+    for (wxWindow *w : {(wxWindow *) this, (wxWindow *) m_nav, (wxWindow *) m_content, (wxWindow *) m_toolbar, (wxWindow *) m_title, (wxWindow *) m_status})
+        w->SetBackgroundColour(bg);
+    m_line->SetBackgroundColour(fusion_line());
+    m_title->SetForegroundColour(fusion_text());
+    m_status->SetForegroundColour(fusion_muted());
+    const std::string on  = into_u8(fusion_text().GetAsString(wxC2S_HTML_SYNTAX));
+    const std::string off = dark ? "#6A6A72" : "#C4C6CA";
+    const std::pair<wxBitmapButton *, const char *> btns[] = {
+        {m_back, "mall_control_back"}, {m_forward, "mall_control_forward"}, {m_reload, "mall_control_refresh"}, {m_browser_btn, "open_in_browser"}};
+    for (const auto &b : btns) {
+        b.first->SetBackgroundColour(bg);
+        b.first->SetBitmap(create_scaled_bitmap(b.second, this, 16, false, on));
+        b.first->SetBitmapDisabled(create_scaled_bitmap(b.second, this, 16, false, off));
+    }
+    build_nav();
+    Layout();
+    Refresh(true);
+}
 
 void FusionModelsPanel::build_nav()
 {
@@ -320,6 +435,8 @@ void FusionModelsPanel::build_nav()
         else if (old_views[i]) { m_content_sizer->Detach(old_views[i]); old_views[i]->Destroy(); }
     }
     m_recent.clear();
+    for (size_t i = 0; i < m_views.size(); ++i)
+        if (m_views[i]) m_recent.push_back(i);
     m_current = 0;
     for (size_t i = 0; i < m_sites.size(); ++i)
         if (m_sites[i].id == current) m_current = i;
@@ -329,16 +446,17 @@ void FusionModelsPanel::build_nav()
     m_items.clear();
     auto *head = new wxStaticText(m_nav, wxID_ANY, _L("Model sites"));
     head->SetFont(Label::Head_16);
-    head->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#262E30")));
+    head->SetForegroundColour(fusion_text());
+    head->SetBackgroundColour(m_nav->GetBackgroundColour());
     m_nav_sizer->Add(head, 0, wxLEFT | wxTOP | wxBOTTOM, FromDIP(18));
     for (size_t i = 0; i < m_sites.size(); ++i) {
-        auto *item = new FusionNavItem(m_nav, m_sites[i].name, m_sites[i].colour, wxEmptyString, [this, i]() { open_site(i); });
+        auto *item = new FusionNavItem(m_nav, m_sites[i].name, m_sites[i].colour, wxEmptyString, [this, i]() { open_site(i); }, m_sites[i].id);
         m_nav_sizer->Add(item, 0, wxEXPAND);
         m_items.push_back(item);
     }
     m_nav_sizer->AddStretchSpacer(1);
     auto *sep = new wxPanel(m_nav, wxID_ANY, wxDefaultPosition, wxSize(-1, 1));
-    sep->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#EEEEEE")));
+    sep->SetBackgroundColour(fusion_line());
     m_nav_sizer->Add(sep, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(14));
     auto *latest = new FusionNavItem(m_nav, _L("Open downloaded model"), wxColour("#7A7F87"), "fusion_nav_download", [this]() { open_latest_download(); });
     latest->SetToolTip(_L("Opens the newest model you downloaded from a site (or from your Downloads folder)"));
@@ -348,6 +466,10 @@ void FusionModelsPanel::build_nav()
     });
     m_nav_sizer->Add(opts, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
     for (size_t i = 0; i < m_items.size(); ++i) m_items[i]->set_selected(i == m_current);
+    // wide enough for the longest entry
+    int width = std::max(FromDIP(210), std::max(latest->full_width(), opts->full_width()));
+    for (FusionNavItem *i : m_items) width = std::max(width, i->full_width());
+    m_nav->SetMinSize(wxSize(std::min(width, FromDIP(340)), -1));
     m_nav->Layout();
     m_nav->Thaw();
 }
@@ -422,7 +544,11 @@ wxWebView *FusionModelsPanel::ensure_view(size_t index)
         });
     });
     view->Bind(wxEVT_WEBVIEW_NAVIGATED, [this](wxWebViewEvent &) { update_toolbar(); });
-    view->Bind(wxEVT_WEBVIEW_LOADED, [this](wxWebViewEvent &) { set_status(""); update_toolbar(); });
+    view->Bind(wxEVT_WEBVIEW_LOADED, [this, view, mw](wxWebViewEvent &) {
+        set_status("");
+        update_toolbar();
+        if (!mw) WebView::KeepSiteSignIns(view, site_domains());
+    });
     view->Bind(wxEVT_WEBVIEW_TITLE_CHANGED, [this](wxWebViewEvent &) { update_toolbar(); });
     if (mw) {
         // the MakerWorld page talks to Fusion as it does on the Home tab: "open in slicer", sign in, ...
@@ -452,10 +578,13 @@ void FusionModelsPanel::load_makerworld(wxWebView *view, bool login)
     NetworkAgent     *agent = wxGetApp().getAgent();
     if (login && agent) {
         std::string ticket;
-        if (agent->request_bind_ticket(&ticket) == 0 && !ticket.empty())
+        if (agent->request_bind_ticket(&ticket) == 0 && !ticket.empty()) {
+            m_mw_tries = 0;
             url = host + "api/sign-in/ticket?to=" + qenc(page) + "&ticket=" + ticket;
-        else
+        } else {
+            ++m_mw_tries; // tried again a few times, then left alone until the tab is opened again
             login = false;
+        }
     } else if (m_mw_login == 1) {
         url = host + "api/sign-out?to=" + qenc(page); // signed out since the page was loaded
     }
@@ -477,6 +606,7 @@ void FusionModelsPanel::open_site(size_t index)
     if (index >= m_sites.size()) return;
     const bool was_open = m_views[index] != nullptr;
     m_current = index;
+    if (!m_loaded) fetch_site_icons();
     m_loaded  = true;
     for (size_t i = 0; i < m_items.size(); ++i) m_items[i]->set_selected(i == index);
     m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), index), m_recent.end());
@@ -806,11 +936,6 @@ void FusionSettingsPanel::restart_fusion()
     timer->StartOnce(2500);
 }
 
-static wxColour fusion_page_bg() { return wxGetApp().dark_mode() ? wxColour("#2D2D31") : wxColour("#F2F3F5"); }
-static wxColour fusion_card_bg() { return wxGetApp().dark_mode() ? wxColour("#36363B") : wxColour("#FFFFFF"); }
-static wxColour fusion_text() { return wxGetApp().dark_mode() ? wxColour("#EFEFF0") : wxColour("#262E30"); }
-static wxColour fusion_muted() { return wxGetApp().dark_mode() ? wxColour("#A6A9AA") : wxColour("#6B6B6B"); }
-
 static Button *fusion_button(wxWindow *parent, const wxString &label, bool primary)
 {
     auto *b = new Button(parent, label);
@@ -847,7 +972,7 @@ wxBoxSizer *FusionSettingsPanel::add_card(wxBoxSizer *column, const wxString &ti
     auto *card = new StaticBox(this);
     card->SetCornerRadius(FromDIP(10));
     card->SetBorderWidth(1);
-    card->SetBorderColor(StateColor(std::pair{wxGetApp().dark_mode() ? wxColour("#47474D") : wxColour("#E4E6EA"), (int) StateColor::Normal}));
+    card->SetBorderColor(StateColor(std::pair{fusion_line(), (int) StateColor::Normal}));
     card->SetBackgroundColor(StateColor(std::pair{fusion_card_bg(), (int) StateColor::Normal}));
     card->SetBackgroundColour(fusion_card_bg());
     auto *box  = new wxBoxSizer(wxVERTICAL);
@@ -899,6 +1024,30 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
     : wxScrolledWindow(parent, wxID_ANY)
 {
     SetScrollRate(0, FromDIP(12));
+    refresh_theme();
+    Bind(wxEVT_SHOW, [this](wxShowEvent &e) {
+        e.Skip();
+        if (e.IsShown()) CallAfter([this]() { refresh_theme(); });
+    });
+}
+
+void FusionSettingsPanel::refresh_theme()
+{
+    const int dark = wxGetApp().dark_mode() ? 1 : 0;
+    if (dark == m_dark) return;
+    m_dark = dark;
+    Freeze();
+    SetSizer(nullptr);
+    DestroyChildren();
+    m_accent_note = nullptr;
+    build();
+    Layout();
+    Refresh(true);
+    Thaw();
+}
+
+void FusionSettingsPanel::build()
+{
     SetBackgroundColour(fusion_page_bg());
     auto *outer = new wxBoxSizer(wxVERTICAL);
 
@@ -1011,7 +1160,7 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
         // the site it opens with
         auto *row = new wxBoxSizer(wxHORIZONTAL);
         row->Add(fusion_text_label(card, _L("Opens with"), Label::Body_14, false), 1, wxALIGN_CENTER_VERTICAL);
-        auto *home = new wxChoice(card, wxID_ANY);
+        auto *home = new ComboBox(card, wxID_ANY, "", wxDefaultPosition, wxSize(FromDIP(170), FromDIP(28)), 0, nullptr, wxCB_READONLY);
         const auto &sites = FusionModelsPanel::all_sites();
         const std::string cur_home = FusionModelsPanel::home_site_id();
         for (size_t i = 0; i < sites.size(); ++i) {
@@ -1019,7 +1168,7 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
             if (sites[i].id == cur_home) home->SetSelection((int) i);
         }
         if (home->GetSelection() == wxNOT_FOUND) home->SetSelection(0);
-        home->Bind(wxEVT_CHOICE, [this, home](wxCommandEvent &) {
+        home->Bind(wxEVT_COMBOBOX, [home](wxCommandEvent &) {
             const auto &all = FusionModelsPanel::all_sites();
             const int   sel = home->GetSelection();
             if (sel < 0 || sel >= (int) all.size()) return;
@@ -1032,13 +1181,13 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
         c->Add(fusion_text_label(card, _L("Sites in the list"), Label::Body_14, false), 0, wxTOP, FromDIP(14));
         auto *grid = new wxGridSizer(0, 2, FromDIP(6), FromDIP(12));
         for (const auto &s : sites) {
-            auto *cb = new wxCheckBox(card, wxID_ANY, s.name);
-            cb->SetFont(Label::Body_13);
-            cb->SetForegroundColour(fusion_text());
+            // the app's own check box plus a label: the Windows one draws its text black in dark mode
+            auto *cb = new ::CheckBox(card);
             cb->SetBackgroundColour(fusion_card_bg());
             cb->SetValue(FusionModelsPanel::site_shown(s.id));
+            auto *name = fusion_text_label(card, s.name, Label::Body_13, false);
             const std::string id = s.id;
-            cb->Bind(wxEVT_CHECKBOX, [this, id, cb](wxCommandEvent &) {
+            auto changed = [this, id, cb]() {
                 AppConfig *cfg = wxGetApp().app_config;
                 if (cfg == nullptr) return;
                 std::vector<std::string> hidden;
@@ -1048,8 +1197,13 @@ FusionSettingsPanel::FusionSettingsPanel(wxWindow *parent)
                 cfg->set("fusion_models_hidden", boost::algorithm::join(hidden, ","));
                 cfg->save();
                 models_changed();
-            });
-            grid->Add(cb, 0);
+            };
+            cb->Bind(wxEVT_TOGGLEBUTTON, [changed](wxCommandEvent &e) { e.Skip(); changed(); });
+            name->Bind(wxEVT_LEFT_UP, [cb, changed](wxMouseEvent &) { cb->SetValue(!cb->GetValue()); changed(); });
+            auto *cell = new wxBoxSizer(wxHORIZONTAL);
+            cell->Add(cb, 0, wxALIGN_CENTER_VERTICAL);
+            cell->Add(name, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+            grid->Add(cell, 0);
         }
         c->Add(grid, 0, wxEXPAND | wxTOP, FromDIP(8));
 

@@ -7,6 +7,7 @@
 #include "slic3r/Utils/MacDarkMode.hpp"
 
 #include <chrono>
+#include <ctime>
 #include <deque>
 #include <memory>
 
@@ -1337,6 +1338,13 @@ wxString WebView::BuildEdgeUserDataPath()
             break;
         }
 
+        // Solar3D Fusion: a second window shares the first one's folder (WebView2 allows that for the same app),
+        // instead of getting an empty one where no site is signed in
+        if (bambu_id == 0 && wxFileExists(bambu_lock_file)) {
+            data_dir = bambu_dir;
+            break;
+        }
+
         if (!lockFile.Exists(bambu_lock_file)) { break; } /*maybe don't have access rights to create file, break*/
     }
 
@@ -1510,6 +1518,12 @@ wxWebView *WebView::CreateWebView(wxWindow *parent, wxString const &url, wxStrin
         wxString language_code = Slic3r::GUI::wxGetApp().current_language_code().BeforeFirst('_');
         language_code          = language_code.ToStdString();
 #ifdef __WIN32__
+        // Solar3D Fusion: other companies' model sites get the web view's own, up-to-date browser name. The one below
+        // claims an old Chrome, which some sign-in pages refuse or treat as a new device each time.
+        if (name == "FusionModels")
+            edgeView->SetColorScheme(Slic3r::GUI::wxGetApp().dark_mode() ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK :
+                                                                           COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
+        else
         webView->SetUserAgent(wxString::Format("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                                                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/107.0.0.0 Safari/537.36 Edg/%s BBL-Slicer/v%s (%s) BBL-Language/%s",
                                                kEdgeUserAgentFallbackVersion, SLIC3R_VERSION,
@@ -1882,6 +1896,50 @@ void WebView::ClearSiteCookies(const std::vector<std::string> &domains)
 #endif
 }
 
+void WebView::KeepSiteSignIns(wxWebView *webView, const std::vector<std::string> &domains)
+{
+#if !BBL_WEBVIEW_USE_CEF && defined(__WIN32__) && wxUSE_WEBVIEW_EDGE
+    using Microsoft::WRL::ComPtr;
+    using Microsoft::WRL::Callback;
+    ICoreWebView2 *backend = webView ? static_cast<ICoreWebView2 *>(webView->GetNativeBackend()) : nullptr;
+    if (!backend) return;
+    ComPtr<ICoreWebView2_2> webView2_2;
+    if (FAILED(backend->QueryInterface(IID_PPV_ARGS(&webView2_2))) || !webView2_2) return;
+    ComPtr<ICoreWebView2CookieManager> cookieManager;
+    if (FAILED(webView2_2->get_CookieManager(&cookieManager)) || !cookieManager) return;
+    std::vector<std::wstring> wanted;
+    for (const std::string &d : domains) wanted.push_back(wxString::FromUTF8(d.c_str()).ToStdWstring());
+    cookieManager->GetCookies(
+        nullptr,
+        Callback<ICoreWebView2GetCookiesCompletedHandler>([cookieManager, wanted](HRESULT result, ICoreWebView2CookieList *list) -> HRESULT {
+            if (FAILED(result) || !list) return S_OK;
+            const double until = (double) std::time(nullptr) + 180.0 * 24 * 3600;
+            UINT         count = 0;
+            list->get_Count(&count);
+            for (UINT i = 0; i < count; ++i) {
+                ComPtr<ICoreWebView2Cookie> cookie;
+                if (FAILED(list->GetValueAtIndex(i, &cookie)) || !cookie) continue;
+                BOOL session = FALSE;
+                if (FAILED(cookie->get_IsSession(&session)) || !session) continue;
+                LPWSTR domain = nullptr;
+                cookie->get_Domain(&domain);
+                if (domain == nullptr) continue;
+                std::wstring d(domain);
+                CoTaskMemFree(domain);
+                if (!d.empty() && d[0] == L'.') d.erase(0, 1);
+                for (const std::wstring &w : wanted)
+                    if (d == w || (d.size() > w.size() && d.compare(d.size() - w.size() - 1, w.size() + 1, L"." + w) == 0)) {
+                        if (SUCCEEDED(cookie->put_Expires(until))) cookieManager->AddOrUpdateCookie(cookie.Get());
+                        break;
+                    }
+            }
+            return S_OK;
+        }).Get());
+#else
+    (void) webView; (void) domains;
+#endif
+}
+
 void WebView::StartReadyWatchdog(wxWebView *webView)
 {
     if (Slic3r::GUI::WebViewWatcher *watcher = webview_watcher(webView))
@@ -1928,6 +1986,14 @@ void WebView::RecreateAll()
     wxString language_code = Slic3r::GUI::wxGetApp().current_language_code().BeforeFirst('_');
     language_code          = language_code.ToStdString();
     for (auto webView : g_webviews) {
+#ifdef __WIN32__
+        if (webView->GetName() == "FusionModels") { // Solar3D Fusion: keeps its own browser name (see CreateWebView)
+            if (auto *edge = dynamic_cast<WebViewEdge *>(webView))
+                edge->SetColorScheme(dark ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK : COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
+            webView->Reload();
+            continue;
+        }
+#endif
         webView->SetUserAgent(wxString::Format("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) BBL-Slicer/v%s (%s) BBL-Language/%s",
                                                SLIC3R_VERSION, dark ? "dark" : "light", language_code.mb_str()));
         webView->Reload();

@@ -168,13 +168,13 @@ function setState(text, cls){ var s=$('state'); s.textContent=text; s.className=
 $('name').textContent = q.get('name') || (kind === 'kl' ? 'Klipper printer' : 'Flashforge printer');
 
 // ---- camera: hidden until a picture has loaded, so no broken-picture icon ----
-var camStream = '', camGotFrame = false;
+var camStream = '', camGotFrame = false, camErrors = 0;
 function camNone(title, text, slash){ var img=$('cam'); img.classList.remove('ok'); $('camnone').style.display='flex'; $('camt1').textContent=title; $('camt2').textContent=text||''; $('camslash').style.display = slash===false ? 'none' : ''; }
 function camShow(){ $('cam').classList.add('ok'); $('camnone').style.display='none'; }
 function camStreamUrl(url){
   if (!url || url === camStream) return; camStream = url;
   var img=$('cam'); img.onload=camShow;
-  img.onerror=function(){ camStream=''; camNone('No camera found', 'The printer didn\'t send a camera picture. Check that its camera is on.'); };
+  img.onerror=function(){ camStream=''; camErrors++; camNone('No camera found', 'The printer didn\'t send a camera picture. Check that its camera is on.'); };
   img.src=url;
 }
 window.fusionCamera = function(c){
@@ -228,7 +228,8 @@ function ff(d){
   var lan = ip || pick(d, ['ipAddr'], '');
   $('meta').textContent = [cloud ? 'Flashforge cloud' : ip, pick(d,['model'],''), pick(d,['firmwareVersion'],'')].filter(Boolean).join('  •  ');
   var camUrl = pick(d, ['cameraStreamUrl'], lan ? 'http://' + lan + ':8080/?action=stream' : '');
-  if (camUrl) camStreamUrl(camUrl); else if (!camStream) camNone('No camera found', 'This printer has no camera Fusion can show, or it is turned off.');
+  // a printer without a camera: tried a few times, then left alone
+  if (camUrl && camErrors < 3) camStreamUrl(camUrl); else if (!camStream) camNone('No camera found', 'This printer has no camera Fusion can show, or it is turned off.');
   var fileName = pick(d, ['printFileName'], '');
   wantThumb(fileName, cloud ? pick(d, ['printFileThumbUrl'], '') : '');
   var st = String(pick(d, ['status'], 'unknown')).toLowerCase();

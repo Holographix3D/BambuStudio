@@ -138,6 +138,7 @@ class MainFrame : public DPIFrame
     bool can_export_all_gcode() const;
     bool can_print_3mf() const;
     bool can_send_gcode() const;
+    bool fusion_needs_connection() const; // Solar3D Fusion: third-party printer selected but not connected yet
     //bool can_export_gcode_sd() const;
     //bool can_eject() const;
     bool can_slice() const;

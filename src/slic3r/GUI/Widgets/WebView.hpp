@@ -44,6 +44,9 @@ public:
     static void ClearBambulabTokenCookies();
     // Solar3D Fusion: removes the cookies of these sites (and their subdomains), e.g. {"printables.com"}
     static void ClearSiteCookies(const std::vector<std::string> &domains);
+    // Solar3D Fusion: sites that only sign in "until the browser closes" stay signed in: their session cookies
+    // are kept for half a year (the site can still end the sign-in itself)
+    static void KeepSiteSignIns(wxWebView *webView, const std::vector<std::string> &domains);
 
     // Backend setup.
     static wxString BuildEdgeUserDataPath();

@@ -30,6 +30,8 @@ public:
     void open_site(size_t index);
     // the site list and options changed on the Fusion tab
     void reload_settings();
+    // light / dark mode changed
+    void refresh_theme();
 
     struct SiteInfo { std::string id; wxString name; wxString url; wxColour colour; };
     static const std::vector<SiteInfo> &all_sites();
@@ -44,6 +46,7 @@ private:
     std::vector<wxWebView *>     m_views;          // one per site in m_sites, made when the site is first opened
     std::vector<size_t>          m_recent;         // most recently used first (the oldest views are closed)
     wxPanel        *m_nav{nullptr};
+    wxPanel        *m_line{nullptr};
     wxBoxSizer     *m_nav_sizer{nullptr};
     wxPanel        *m_content{nullptr};
     wxBoxSizer     *m_content_sizer{nullptr};
@@ -52,11 +55,15 @@ private:
     wxStaticText   *m_title{nullptr};
     wxStaticText   *m_status{nullptr};
     wxTimer         m_login_timer;
+    int             m_mw_tries{0};    // failed automatic MakerWorld sign-ins in a row
+    int             m_ticks{0};
+    int             m_dark{-1};       // the mode the tab was drawn for
     int             m_mw_login{-1};   // MakerWorld: signed in to the Bambu account when the page was loaded (-1: not loaded)
     bool            m_loaded{false};
     size_t          m_current{0};
 
     void       build_nav();
+    void       fetch_site_icons();
     wxWebView *ensure_view(size_t index);
     void       show_view(size_t index);
     void       update_toolbar();
@@ -79,8 +86,12 @@ public:
     static void on_startup_finished();
     // saves the project for the restart, starts a new Fusion and closes this one
     static void restart_fusion();
+    // light / dark mode changed: draws the page again in the right colours
+    void refresh_theme();
 
 private:
+    int  m_dark{-1};
+    void build();
     wxStaticText *m_accent_note{nullptr};
     void set_accent(const wxString &hex);
     // a card (rounded box) with a heading; its content goes in the returned sizer

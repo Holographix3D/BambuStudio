@@ -20873,6 +20873,37 @@ void Plater::priv::on_action_publish(wxCommandEvent &event)
     }
 }
 
+// Solar3D Fusion: Bambu printers come from the Bambu account, so the send window's printer list is empty until you're
+// signed in. Ask for that first. After signing in, the printing step (retry) runs again once the sign-in has settled.
+static bool fusion_signed_in_to_print(wxWindow *parent, std::function<void()> retry)
+{
+    NetworkAgent *agent = wxGetApp().getAgent();
+    if (agent && agent->is_user_login()) return true;
+
+    // printers in LAN-only mode work without an account
+    bool lan = false;
+    if (DeviceManager *dev = wxGetApp().getDeviceManager()) lan = !dev->get_my_machine_list().empty();
+
+    MsgNoteDialog dialog(parent, _L("Sign in to print"), wxICON_INFORMATION);
+    dialog.AddMessage(agent ? _L("Sign in to your Bambu account first. Your printers are linked to it, so the printer list stays empty until you do.") :
+                              _L("Bambu's network plug-in isn't installed yet. It's needed to sign in and print to Bambu printers."));
+    if (lan) dialog.AddNote(_L("Printers in LAN-only mode can be used without signing in."));
+    dialog.AddButton(wxID_OK, agent ? _L("Sign in") : _L("Install"), true);
+    if (lan) dialog.AddButton(wxID_NO, _L("Use LAN printer"), false);
+    dialog.AddButton(wxID_CANCEL, _L("Cancel"), false);
+    dialog.Finalize();
+    const int answer = dialog.ShowModal();
+    if (answer == wxID_NO) return true;
+    if (answer != wxID_OK) return false;
+    if (agent == nullptr) {
+        wxGetApp().ShowDownNetPluginDlg(true);
+        return false;
+    }
+    wxGetApp().request_login(true);
+    if (wxGetApp().is_user_login() && retry) wxGetApp().CallAfter(retry);
+    return false;
+}
+
 void Plater::priv::on_action_print_plate(SimpleEvent&)
 {
     if (q != nullptr) {
@@ -20886,6 +20917,8 @@ void Plater::priv::on_action_print_plate(SimpleEvent&)
             q->send_to_printer();
         return;
     }
+
+    if (!fusion_signed_in_to_print(q, [this]() { SimpleEvent e(EVT_GLTOOLBAR_PRINT_PLATE); on_action_print_plate(e); })) return;
 
     //BBS
     if (!m_select_machine_dlg) m_select_machine_dlg = new SelectMachineDialog(q);
@@ -20910,6 +20943,7 @@ bool Plater::priv::confirm_send_only_gcode()
 
 void Plater::priv::on_action_send_to_multi_machine(SimpleEvent&)
 {
+    if (!fusion_signed_in_to_print(q, [this]() { SimpleEvent e(EVT_GLTOOLBAR_PRINT_MULTI_MACHINE); on_action_send_to_multi_machine(e); })) return;
     if (!m_send_multi_dlg)
         m_send_multi_dlg = new SendMultiMachinePage(q);
     m_send_multi_dlg->prepare(partplate_list.get_curr_plate_index());
@@ -20983,6 +21017,8 @@ void Plater::priv::on_action_print_plate_from_sdcard(SimpleEvent&)
 
     if (!wxGetApp().check_send_print_version_policy()) return;
 
+    if (!fusion_signed_in_to_print(q, [this]() { SimpleEvent e(EVT_PRINT_FROM_SDCARD_VIEW); on_action_print_plate_from_sdcard(e); })) return;
+
     //BBS
     if (!m_select_machine_dlg) m_select_machine_dlg = new SelectMachineDialog(q);
     m_select_machine_dlg->set_print_type(PrintFromType::FROM_SDCARD_VIEW);
@@ -21019,6 +21055,8 @@ void Plater::priv::on_action_send_to_printer(bool isall)
 {
     if (!wxGetApp().check_send_print_version_policy()) return;
 
+    if (!fusion_signed_in_to_print(q, [this, isall]() { on_action_send_to_printer(isall); })) return;
+
 	if (!m_send_to_sdcard_dlg) m_send_to_sdcard_dlg = new SendToPrinterDialog(q);
     if (isall) {
         m_send_to_sdcard_dlg->prepare(PLATE_ALL_IDX);
@@ -21052,6 +21090,8 @@ void Plater::priv::on_action_print_all(SimpleEvent&)
             q->send_to_printer(true);
         return;
     }
+
+    if (!fusion_signed_in_to_print(q, [this]() { SimpleEvent e(EVT_GLTOOLBAR_PRINT_ALL); on_action_print_all(e); })) return;
 
     //BBS
     if (!m_select_machine_dlg) m_select_machine_dlg = new SelectMachineDialog(q);
