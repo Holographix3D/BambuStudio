@@ -2973,6 +2973,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_placeholder_parser.set("long_retractions_when_ec",new ConfigOptionBoolsNullable(m_config.long_retractions_when_ec));
 
     m_placeholder_parser.set("max_additional_fan", max_additional_fan);
+    m_placeholder_parser.set("num_filaments", (int) print.config().filament_type.values.size()); // Solar3D Fusion
     //Set variable for total layer count so it can be used in custom gcode.
     m_placeholder_parser.set("total_layer_count", m_layer_count);
     // Useful for sequential prints.
@@ -3023,6 +3024,29 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             m_placeholder_parser.set("first_layer_print_min", new ConfigOptionFloats({bbox_without_plate_offset.min.x(), bbox_without_plate_offset.min.y()}));
             m_placeholder_parser.set("first_layer_print_max", new ConfigOptionFloats({bbox_without_plate_offset.max.x(), bbox_without_plate_offset.max.y()}));
             m_placeholder_parser.set("first_layer_print_size", new ConfigOptionFloats({bbox.size().x(), bbox.size().y()}));
+        }
+
+        {   // Solar3D Fusion: the bed mesh area for Klipper printers (Snapmaker U1 start G-code), as in OrcaSlicer:
+            // only the part of the bed that is printed on, a probe about every 50 mm
+            const BoundingBoxf bed(print.config().printable_area.values); // the printer's own coordinates, whichever plate this is
+            const BoundingBoxf mesh = print.calib_params().mode == CalibMode::Calib_PA_Line ? bed : bbox_without_plate_offset;
+            // the probe can't reach the outermost few millimetres
+            const Vec2d lo(std::ceil(bed.min.x() + 3.), std::ceil(bed.min.y() + 3.)), hi(std::floor(bed.max.x() - 4.), std::floor(bed.max.y() - 4.));
+            Vec2d mesh_min = mesh.defined ? Vec2d(mesh.min.cwiseMax(lo).cwiseMin(hi)) : lo;
+            Vec2d mesh_max = mesh.defined ? Vec2d(mesh.max.cwiseMin(hi).cwiseMax(lo)) : hi;
+            for (int a = 0; a < 2; ++a) // never an empty area
+                if (mesh_max(a) - mesh_min(a) < 10.) {
+                    const double c = std::clamp((mesh_max(a) + mesh_min(a)) / 2., lo(a) + 5., hi(a) - 5.);
+                    mesh_min(a) = c - 5.;
+                    mesh_max(a) = c + 5.;
+                }
+            // Klipper's bicubic mesh needs at least 4 points each way
+            const int probes_x = std::max(4, int(std::ceil((mesh_max.x() - mesh_min.x()) / 50.)));
+            const int probes_y = std::max(4, int(std::ceil((mesh_max.y() - mesh_min.y()) / 50.)));
+            m_placeholder_parser.set("adaptive_bed_mesh_min", new ConfigOptionFloats({mesh_min.x(), mesh_min.y()}));
+            m_placeholder_parser.set("adaptive_bed_mesh_max", new ConfigOptionFloats({mesh_max.x(), mesh_max.y()}));
+            m_placeholder_parser.set("bed_mesh_probe_count", new ConfigOptionInts({probes_x, probes_y}));
+            m_placeholder_parser.set("bed_mesh_algo", new ConfigOptionString("bicubic"));
         }
 
         {   // BBS:deal with head wrap detect

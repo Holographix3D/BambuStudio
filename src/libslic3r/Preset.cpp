@@ -3118,6 +3118,16 @@ size_t PresetCollection::update_compatible_internal(const PresetWithVendorProfil
         const PresetWithVendorProfile this_preset_with_vendor_profile = this->get_preset_with_vendor_profile(preset_edited);
         bool    was_compatible  = preset_edited.is_compatible;
         preset_edited.is_compatible = is_compatible_with_printer(this_preset_with_vendor_profile, active_printer, &config);
+        // Solar3D Fusion: a process of the user's own (or one saved in the project) that lists no printers counted as made for every
+        // printer, so a "... @BBL P1P" process stayed selected on a Snapmaker U1. It now goes by the profile it is based on.
+        if (preset_edited.is_compatible && m_type == Preset::TYPE_PRINT && ! preset_edited.is_system && ! preset_edited.is_default &&
+            (active_printer.preset.is_system || ! active_printer.preset.inherits().empty()) &&
+            preset_edited.compatible_printers_condition().empty()) {
+            const auto *own = preset_edited.config.option<ConfigOptionStrings>("compatible_printers");
+            if (own == nullptr || own->values.empty())
+                if (const Preset *base = this->get_preset_base(preset_edited); base != nullptr && base != &preset_edited && base->is_system)
+                    preset_edited.is_compatible = is_compatible_with_printer(this->get_preset_with_vendor_profile(*base), active_printer, &config);
+        }
         // BBS multi-diameter: broaden compatibility to sibling nozzle-diameter printer variants that the
         // user selected via "set nozzle diameter", so their filament presets stay selectable.
         if (! preset_edited.is_compatible && ! m_extra_compatible_printers.empty() &&
