@@ -26,6 +26,16 @@ enum class PrintHostPostUploadAction {
 using PrintHostPostUploadActions = enum_bitmask<PrintHostPostUploadAction>;
 ENABLE_ENUM_BITMASK_OPERATORS(PrintHostPostUploadAction);
 
+// Solar3D Fusion: which filament (G-code tool) prints from which slot of the printer's filament station (AD5X IFS)
+struct PrintHostToolSlot
+{
+    int         tool{0};      // T number in the G-code
+    int         slot{1};      // 1-based
+    std::string material;
+    std::string tool_colour;  // #RRGGBB
+    std::string slot_colour;
+};
+
 struct PrintHostUpload
 {
     boost::filesystem::path source_path;
@@ -34,6 +44,12 @@ struct PrintHostUpload
     std::string group;
     
     PrintHostPostUploadAction post_action { PrintHostPostUploadAction::None };
+
+    // Solar3D Fusion: chosen in the send window (Flashforge)
+    bool                           slots_chosen { false };
+    std::vector<PrintHostToolSlot> tool_slots;            // empty with slots_chosen = the spool holder, no IFS
+    bool                           level_bed { true };
+    bool                           flow_calibration { false };
 };
 
 class PrintHost

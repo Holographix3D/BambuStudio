@@ -7126,6 +7126,98 @@ void Tab::sync_with_edited_preset()
     load_current_preset();
 }
 
+// ---------------- Solar3D Fusion: print settings stay when the printer changes ----------------
+// Every printer has its own print profile with its own infill pattern, walls, supports ..., so switching the printer used to
+// change how the part is printed. Those settings are now taken along; where they differ from the new printer's profile they show as
+// changed, as if the user had set them. Speeds, accelerations and other values tuned to a machine stay the printer's own, unless the
+// user had changed them.
+struct FusionKeptSettings
+{
+    bool                     active{false};
+    DynamicPrintConfig       config;
+    std::vector<std::string> changed; // set by the user (or taken along before)
+    double                   nozzle{0.};
+};
+
+static bool fusion_never_kept(const std::string &key)
+{
+    static const std::set<std::string> keys = {"compatible_printers", "compatible_printers_condition", "inherits", "print_extruder_id", "print_extruder_variant",
+                                               "process_nozzle_diameter_mode", "print_settings_id", "name", "from", "setting_id"};
+    return keys.count(key) > 0;
+}
+
+static bool fusion_machine_tuned(const std::string &key)
+{
+    static const std::set<std::string> keys = {
+        "smooth_coefficient", "smooth_speed_discontinuity_area", "elefant_foot_compensation", "xy_contour_compensation", "xy_hole_compensation", "resolution",
+        "enable_arc_fitting", "accel_to_decel_enable", "accel_to_decel_factor", "timelapse_type", "enable_wrapping_detection", "exclude_object",
+        "filename_format", "post_process", "gcode_add_line_number", "print_flow_ratio", "enable_circle_compensation", "circle_compensation_manual_offset",
+        "standby_temperature_delta", "ooze_prevention", "enable_height_slowdown", "slowdown_start_height", "slowdown_end_height", "slowdown_start_acc",
+        "slowdown_end_acc", "small_perimeter_threshold", "max_volumetric_extrusion_rate_slope_positive", "max_volumetric_extrusion_rate_slope_negative",
+        "prime_tower_feedrate_factor", "prime_tower_tail_slowdown_volume"};
+    return keys.count(key) > 0 || key.find("speed") != std::string::npos || key.find("acceleration") != std::string::npos || key.find("jerk") != std::string::npos;
+}
+
+// only make sense with the same nozzle size
+static bool fusion_nozzle_bound(const std::string &key)
+{
+    return key.find("line_width") != std::string::npos || key == "layer_height" || key == "initial_layer_print_height" || key == "min_bead_width" ||
+           key == "min_feature_size" || key == "support_top_z_distance" || key == "support_bottom_z_distance";
+}
+
+static FusionKeptSettings fusion_keep_print_settings(PresetBundle *bundle)
+{
+    FusionKeptSettings kept;
+    AppConfig *cfg = wxGetApp().app_config;
+    if (bundle == nullptr || (cfg && cfg->get("fusion_keep_print_settings") == "0") || bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return kept;
+    kept.active  = true;
+    kept.config  = bundle->prints.get_edited_preset().config;
+    kept.changed = bundle->prints.current_dirty_options();
+    if (const auto *n = bundle->printers.get_edited_preset().config.option<ConfigOptionFloatsNullable>("nozzle_diameter"); n && !n->values.empty())
+        kept.nozzle = n->values.front();
+    return kept;
+}
+
+static void fusion_put_back_print_settings(PresetBundle *bundle, const FusionKeptSettings &kept)
+{
+    if (!kept.active || bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
+    double nozzle = 0.;
+    if (const auto *n = bundle->printers.get_edited_preset().config.option<ConfigOptionFloatsNullable>("nozzle_diameter"); n && !n->values.empty())
+        nozzle = n->values.front();
+    const bool same_nozzle = std::abs(nozzle - kept.nozzle) < 1e-4;
+    // current_dirty_options() may name a vector's element ("outer_wall_speed#0")
+    std::set<std::string> changed;
+    for (const std::string &key : kept.changed) changed.insert(key.substr(0, key.find('#')));
+    DynamicPrintConfig &now = bundle->prints.get_edited_preset().config;
+    std::string list;
+    for (const std::string &key : Preset::print_options()) {
+        if (fusion_never_kept(key) || (fusion_machine_tuned(key) && changed.count(key) == 0) || (!same_nozzle && fusion_nozzle_bound(key)))
+            continue;
+        const ConfigOption *was = kept.config.option(key);
+        const ConfigOption *is  = now.option(key);
+        if (was == nullptr || is == nullptr || was->type() != is->type())
+            continue;
+        std::unique_ptr<ConfigOption> put(was->clone());
+        if (was->is_vector()) {
+            // one value per nozzle: printers can have a different number of them
+            auto *vec = static_cast<ConfigOptionVectorBase *>(put.get());
+            const size_t want = static_cast<const ConfigOptionVectorBase *>(is)->size();
+            if (vec->size() == 0 || want == 0) {
+                if (vec->size() != want) continue;
+            } else if (vec->size() != want)
+                vec->resize(want, was);
+        }
+        if (*put == *is)
+            continue;
+        list += (list.empty() ? "" : ", ") + key;
+        now.set_key_value(key, put.release());
+    }
+    if (!list.empty())
+        BOOST_LOG_TRIVIAL(info) << "Fusion: print settings kept over the printer change: " << list;
+}
+
 // Called by the UI combo box when the user switches profiles, and also to delete the current profile.
 // Select a preset by a name.If !defined(name), then the default preset is selected.
 // If the current profile is modified, user is asked to save the changes.
@@ -7198,6 +7290,10 @@ bool Tab::select_preset(
     if (force_no_transfer) {
         no_transfer = true;
     }
+    // Solar3D Fusion
+    FusionKeptSettings fusion_kept;
+    if (printer_tab && !delete_current)
+        fusion_kept = fusion_keep_print_settings(m_preset_bundle);
     ForceOption option_for_dirty_preset = ForceOption::fopNone;
     if (current_dirty && print_tab) {
         option_for_dirty_preset = option;
@@ -7259,7 +7355,9 @@ bool Tab::select_preset(
                 pu.old_preset_dirty = (old_printer_technology == pu.technology) && pu.presets->current_is_dirty();
                 pu.new_preset_compatible = (new_printer_technology == pu.technology) && is_compatible_with_printer(pu.presets->get_edited_preset_with_vendor_profile(), new_printer_preset_with_vendor_profile);
                 if (!canceled)
-                    canceled = pu.old_preset_dirty && !pu.new_preset_compatible && !may_discard_current_dirty_preset(pu.presets, preset_name, false, option) && !force_select;
+                    canceled = pu.old_preset_dirty && !pu.new_preset_compatible &&
+                               !(fusion_kept.active && pu.tab_type == Preset::Type::TYPE_PRINT) && // taken along, so nothing to ask
+                               !may_discard_current_dirty_preset(pu.presets, preset_name, false, option) && !force_select;
             }
             if (!canceled) {
                 for (PresetUpdate &pu : updates) {
@@ -7394,6 +7492,8 @@ bool Tab::select_preset(
             m_preset_bundle->update_compatible(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
+        if (printer_tab && is_selected)
+            fusion_put_back_print_settings(m_preset_bundle, fusion_kept);
         // Initialize the UI from the current preset.
         if (printer_tab)
             static_cast<TabPrinter*>(this)->update_pages();

@@ -366,6 +366,31 @@ void OtherLayersSeqPanel::sync_layers_print_seq(int selection, const std::vector
 }
 
 
+void PlateSettingsDialog::fusion_set_printers(const std::vector<std::pair<wxString, std::string>> &printers, const std::string &current)
+{
+    m_fusion_printers = printers;
+    m_fusion_current  = current;
+    m_fusion_printer_choice->Clear();
+    int sel = -1;
+    for (size_t i = 0; i < printers.size(); ++i) {
+        m_fusion_printer_choice->Append(printers[i].first);
+        if (printers[i].second == current) sel = int(i);
+    }
+    if (sel < 0) { // for example another nozzle size of a printer in the list
+        m_fusion_printers.emplace_back(from_u8(current), current);
+        m_fusion_printer_choice->Append(from_u8(current));
+        sel = int(m_fusion_printers.size()) - 1;
+    }
+    m_fusion_printer_choice->SetSelection(sel);
+}
+
+std::string PlateSettingsDialog::fusion_printer() const
+{
+    const int sel = m_fusion_printer_choice->GetSelection();
+    if (sel < 0 || sel >= (int) m_fusion_printers.size() || m_fusion_printers[sel].second == m_fusion_current) return "";
+    return m_fusion_printers[sel].second;
+}
+
 PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title, bool only_layer_seq, const wxPoint& pos, const wxSize& size, long style)
 :DPIDialog(parent, wxID_ANY, title, pos, size, style)
 {
@@ -382,6 +407,13 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
     top_sizer->AddGrowableCol(0,1);
     top_sizer->SetFlexibleDirection(wxBOTH);
     top_sizer->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_SPECIFIED);
+
+    // Solar3D Fusion: the printer this plate is for
+    m_fusion_printer_choice = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(240), -1), 0, NULL, wxCB_READONLY);
+    wxStaticText *printer_txt = new wxStaticText(this, wxID_ANY, _L("Printer"));
+    printer_txt->SetFont(Label::Body_14);
+    top_sizer->Add(printer_txt, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxTOP | wxBOTTOM, FromDIP(5));
+    top_sizer->Add(m_fusion_printer_choice, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT | wxTOP | wxBOTTOM, FromDIP(5));
 
     // Plate type
     m_bed_type_choice = new ComboBox( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(240),-1), 0, NULL, wxCB_READONLY );

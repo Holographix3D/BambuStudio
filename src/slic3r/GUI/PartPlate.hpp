@@ -893,6 +893,10 @@ public:
     void fusion_render_custom_plates(bool bottom, bool force_background_color, bool show_grid);
     void calc_gridlines_into(const ExPolygon &poly, const BoundingBox &pp_bbox, GLModel &grid, GLModel &grid_bold);
     int  m_fusion_base_width{0};
+    unsigned int             m_fusion_shapes_built{0};  // counts set_shapes(), so a second one right after can be skipped
+    std::string              m_fusion_preload_for;      // the plates' printers the beds were preloaded for
+    std::vector<std::string> m_fusion_preload;          // bed pictures still to load, one per drawn frame
+    void                     fusion_preload_beds();
     int  m_fusion_base_depth{0};
     void get_plate_size(int& width, int& depth, int& height) {
         width = m_plate_width;

@@ -3626,7 +3626,15 @@ bool GUI_App::on_init_inner()
     ScopeGuard delete_scrn([&scrn]() {
         if (scrn) scrn->Destroy();
     });
-    const bool show_splash_screen = true;
+    // Solar3D Fusion: the Slicer Launcher asks for this while it shows its own "Opening in Solar3D Fusion" window
+    bool show_splash_screen = true;
+    {
+        wxString no_splash;
+        if (wxGetEnv("SOLAR3D_FUSION_NO_SPLASH", &no_splash)) {
+            show_splash_screen = no_splash != "1";
+            wxUnsetEnv("SOLAR3D_FUSION_NO_SPLASH"); // not for copies started from this one ("Restart", "New window")
+        }
+    }
     if (show_splash_screen) {
         PERF_TRACE("startup.show_splash");
         // make a bitmap with dark grey banner on the left side

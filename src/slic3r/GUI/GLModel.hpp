@@ -188,6 +188,10 @@ namespace GUI {
         void init_from(const indexed_triangle_set& its);
         void init_from_its_and_color(const indexed_triangle_set &its,const std::vector<RGBA>& colors);
         bool init_from_file(const std::string& filename);
+        // Solar3D Fusion: like init_from_file, but the file is read once and kept in memory (bed models);
+        // preload_file reads it ahead on a worker thread
+        bool init_from_file_cached(const std::string& filename);
+        static void preload_file(const std::string& filename);
         void init_model_from_polygon(const Polygons &polygons, float z);
         bool init_model_from_poly(const std::vector<Vec2f> &triangles, float z, bool generate_mesh = false);
         bool init_model_from_lines(const Lines &lines, float z, bool generate_mesh = false);

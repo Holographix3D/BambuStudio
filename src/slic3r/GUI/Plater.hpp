@@ -284,6 +284,7 @@ public:
     // Solar3D Fusion: Sync info / filament sync for the AD5X (IFS slots) and the U1 (its toolheads)
     bool fusion_is_rich_printer() const;
     void fusion_sync_from_printer();
+    void fusion_update_plate_list(); // the plates grouped by printer
     bool sync_extruder_list();
     // Arms the next sync_extruder_list() with the nozzle migration the user confirmed in
     // SyncPresetWithPrinterDialog. Consumed once; a sync that runs without it migrates nothing.
@@ -960,6 +961,10 @@ public:
     //BBS: post process string object exception strings by warning types
     void post_process_string_object_exception(StringObjectException &err);
     void fusion_sync_printer_to_plate(); // Solar3D Fusion: sidebar shows the selected plate's printer
+    // the printers the user added: label, preset name
+    std::vector<std::pair<wxString, std::string>> fusion_printer_choices() const;
+    void fusion_set_plate_printer(int plate_index, const std::string &printer); // plate_index -1: every plate
+    void fusion_one_printer_menu();
     void update_objects_position_when_select_preset(const std::function<void()> &select_prest);
 
     bool check_ams_status(bool is_slice_all);

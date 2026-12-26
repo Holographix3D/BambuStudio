@@ -31,7 +31,21 @@ public:
     wxString GetPageText(size_t n) const;
     void SetPageToolTip(size_t n, const wxString& strToolTip);
 
+    // Solar3D Fusion: the user can hold and drag the tabs into another order and hide some of them (Fusion tab). Only the
+    // buttons change place; the pages keep their numbers. Both are kept in the settings by the tabs' icon names.
+    void ApplyTabLayout();
+    static bool TabCanHide(const std::string &key); // Fusion, Home, Prepare and Preview always stay
+    static bool TabHidden(const std::string &key);
+
 private:
+    void OnTabMouse(wxMouseEvent &event, Button *btn);
+    std::vector<std::string>        m_pageKeys;       // icon name per page
+    std::vector<int>                m_order;          // pages in the order they are shown
+    Button*                         m_dragTab {nullptr};
+    int                             m_dragX {0};
+    bool                            m_dragging {false};
+    bool                            m_skipClick {false};
+
     // BBS: use a box sizer so tabs can shrink (Chrome-style) when space is tight
     wxBoxSizer*                     m_buttons_sizer;
     wxBoxSizer*                     m_sizer;
@@ -172,8 +186,12 @@ public:
                     const std::string& inactive_bmp_name = "",
                     bool bSelect = false)
     {
+        const int sel_before = m_selection;
         if (!wxBookCtrlBase::InsertPage(n, page, text, bSelect))
             return false;
+        // Solar3D Fusion: a page inserted before the open one moves it up by one
+        if (!bSelect && m_selection == sel_before && sel_before != wxNOT_FOUND && int(n) <= sel_before)
+            m_selection = sel_before + 1;
 
         GetBtnsListCtrl()->InsertPage(n, text, bSelect, bmp_name, inactive_bmp_name);
 

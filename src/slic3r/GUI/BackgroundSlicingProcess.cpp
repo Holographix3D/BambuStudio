@@ -25,6 +25,7 @@
 #include "libslic3r/libslic3r.h"
 
 #include <cassert>
+#include <memory>
 #include <stdexcept>
 #include <cctype>
 #include <chrono>
@@ -996,7 +997,11 @@ void BackgroundSlicingProcess::prepare_upload()
 
 	m_upload_job.upload_data.source_path = std::move(source_path);
 
-	GUI::wxGetApp().printhost_job_queue().enqueue(std::move(m_upload_job));
+	// Solar3D Fusion: this runs on the slicing thread, but the queue makes and fills its window. Windows only allows
+	// that on the main thread (it crashed when sending to an AD5X), so the job is handed over there.
+	auto job = std::make_shared<PrintHostJob>(std::move(m_upload_job));
+	m_upload_job = PrintHostJob();
+	GUI::wxGetApp().CallAfter([job]() { GUI::wxGetApp().printhost_job_queue().enqueue(std::move(*job)); });
 }
 // Executed by the background thread, to start a task on the UI thread.
 ThumbnailsList BackgroundSlicingProcess::render_thumbnails(const ThumbnailsParams &params)

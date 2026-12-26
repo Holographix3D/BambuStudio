@@ -705,7 +705,8 @@ static int ff_progress_cb(long long now, long long total, void *data)
 }
 
 bool FlashforgeCloud::send_print(const std::string &dev_id, const std::string &gcode_path, const std::string &dst_name, bool start,
-                                 const std::vector<ToolMap> &mapping, const std::function<bool(double)> &progress, std::string &err)
+                                 const std::vector<ToolMap> &mapping, bool level_bed, bool flow_calibration,
+                                 const std::function<bool(double)> &progress, std::string &err)
 {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (!signed_in() && !restore_session(err)) return false;
@@ -720,7 +721,7 @@ bool FlashforgeCloud::send_print(const std::string &dev_id, const std::string &g
         x.slotId            = m.slot;
         x.materialName      = m.material.c_str();
         x.toolMaterialColor = m.colour.c_str();
-        x.slotMaterialColor = m.colour.c_str();
+        x.slotMaterialColor = m.slot_colour.empty() ? m.colour.c_str() : m.slot_colour.c_str();
         maps.push_back(x);
     }
     FFProgress prog{&progress};
@@ -729,13 +730,13 @@ bool FlashforgeCloud::send_print(const std::string &dev_id, const std::string &g
     sd.thumbFilePath        = thumb.c_str();
     sd.gcodeDstName         = dst_name.c_str();
     sd.printNow             = start ? 1 : 0;
-    sd.levelingBeforePrint  = 1;
-    sd.flowCalibration      = 0;
+    sd.levelingBeforePrint  = level_bed ? 1 : 0;
+    sd.flowCalibration      = flow_calibration ? 1 : 0;
     sd.firstLayerInspection = 0;
     sd.timeLapseVideo       = 0;
-    sd.useMatlStation       = maps.size() > 1 ? 1 : 0;
-    sd.gcodeToolCnt         = maps.size() > 1 ? (int) maps.size() : 0;
-    sd.materialMappings     = maps.size() > 1 ? maps.data() : nullptr;
+    sd.useMatlStation       = maps.empty() ? 0 : 1;
+    sd.gcodeToolCnt         = (int) maps.size();
+    sd.materialMappings     = maps.empty() ? nullptr : maps.data();
     sd.callback             = ff_progress_cb;
     sd.callbackData         = &prog;
 
@@ -781,7 +782,7 @@ bool FlashforgeCloud::send_print(const std::string &dev_id, const std::string &g
     job.thumbStorageUrl      = stored->thumbStorageUrl;
     job.printNow             = sd.printNow;
     job.levelingBeforePrint  = sd.levelingBeforePrint;
-    job.flowCalibration      = 0;
+    job.flowCalibration      = sd.flowCalibration;
     job.firstLayerInspection = 0;
     job.timeLapseVideo       = 0;
     job.useMatlStation       = sd.useMatlStation;

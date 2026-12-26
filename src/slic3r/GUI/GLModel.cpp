@@ -704,6 +704,53 @@ bool GLModel::init_from_file(const std::string& filename)
     return true;
 }
 
+namespace {
+struct CachedMesh { indexed_triangle_set its; BoundingBoxf3 box; };
+std::mutex s_mesh_mutex;
+std::map<std::string, std::shared_ptr<const CachedMesh>> &mesh_cache() { static std::map<std::string, std::shared_ptr<const CachedMesh>> c; return c; }
+
+std::shared_ptr<const CachedMesh> read_cached_mesh(const std::string &filename)
+{
+    {
+        std::lock_guard<std::mutex> lock(s_mesh_mutex);
+        if (auto it = mesh_cache().find(filename); it != mesh_cache().end()) return it->second;
+    }
+    if (!boost::filesystem::exists(filename) || !boost::algorithm::iends_with(filename, ".stl")) return nullptr;
+    auto mesh = std::make_shared<CachedMesh>();
+    try {
+        TriangleMesh m = Model::read_from_file(filename).mesh();
+        mesh->box = m.bounding_box();
+        mesh->its = std::move(m.its);
+    } catch (std::exception &) {
+        BOOST_LOG_TRIVIAL(warning) << current_exception_message();
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(s_mesh_mutex);
+    return mesh_cache().emplace(filename, mesh).first->second;
+}
+} // namespace
+
+bool GLModel::init_from_file_cached(const std::string &filename)
+{
+    const std::shared_ptr<const CachedMesh> mesh = read_cached_mesh(filename);
+    if (!mesh) return false;
+    reset();
+    init_from(mesh->its, mesh->box);
+    m_filename = filename;
+    return true;
+}
+
+void GLModel::preload_file(const std::string &filename)
+{
+    {
+        std::lock_guard<std::mutex> lock(s_mesh_mutex);
+        if (mesh_cache().count(filename)) return;
+    }
+    std::thread([filename]() {
+        try { read_cached_mesh(filename); } catch (...) {}
+    }).detach();
+}
+
 void GLModel::init_model_from_polygon(const Polygons &polygons, float z)
 {
     if (polygons.empty()) {

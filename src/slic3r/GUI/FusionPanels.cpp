@@ -15,6 +15,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r_version.h"
 #include "GLCanvas3D.hpp"
+#include "Notebook.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/Http.hpp"
 
@@ -1122,6 +1123,56 @@ void FusionSettingsPanel::build()
                        if (Plater *pl = wxGetApp().plater())
                            if (GLCanvas3D *canvas = pl->get_current_canvas3D()) canvas->set_as_dirty();
                    });
+    }
+
+    // ---- the tabs at the top ----
+    {
+        wxBoxSizer *c = add_card(left, _L("Top bar"), _L("Hold and drag the tabs at the top to put them in another order. Here you choose which ones show."), &card);
+        c->Add(fusion_text_label(card, _L("Home, Prepare, Preview and Fusion always show."), Label::Body_12, true), 0, wxTOP, FromDIP(8));
+        const std::vector<std::pair<wxString, std::string>> tabs = {{_L("Device"), "tab_monitor_active"},   {_L("Project"), "tab_auxiliary_avtice"},
+                                                                    {_L("Calibration"), "tab_calibration_active"}, {_L("Models"), "tab_fusion_models"},
+                                                                    {_L("Multi-device"), "tab_multi_active"}};
+        auto *grid = new wxGridSizer(0, 2, FromDIP(6), FromDIP(12));
+        for (const auto &t : tabs) {
+            auto *cb = new ::CheckBox(card);
+            cb->SetBackgroundColour(fusion_card_bg());
+            cb->SetValue(!ButtonsListCtrl::TabHidden(t.second));
+            auto *name = fusion_text_label(card, t.first, Label::Body_13, false);
+            const std::string key = t.second;
+            auto changed = [key, cb]() {
+                AppConfig *cfg = wxGetApp().app_config;
+                if (cfg == nullptr) return;
+                std::vector<std::string> hidden;
+                if (!cfg->get("fusion_tabs_hidden").empty()) boost::split(hidden, cfg->get("fusion_tabs_hidden"), boost::is_any_of(","));
+                hidden.erase(std::remove(hidden.begin(), hidden.end(), key), hidden.end());
+                if (!cb->GetValue()) hidden.push_back(key);
+                cfg->set("fusion_tabs_hidden", boost::algorithm::join(hidden, ","));
+                cfg->save();
+                if (MainFrame *mf = wxGetApp().mainframe) mf->fusion_apply_tabs();
+            };
+            cb->Bind(wxEVT_TOGGLEBUTTON, [changed](wxCommandEvent &e) { e.Skip(); changed(); });
+            name->Bind(wxEVT_LEFT_UP, [cb, changed](wxMouseEvent &) { cb->SetValue(!cb->GetValue()); changed(); });
+            auto *cell = new wxBoxSizer(wxHORIZONTAL);
+            cell->Add(cb, 0, wxALIGN_CENTER_VERTICAL);
+            cell->Add(name, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+            grid->Add(cell, 0);
+        }
+        c->Add(grid, 0, wxEXPAND | wxTOP, FromDIP(8));
+        c->Add(fusion_text_label(card, _L("Calibration also covers the button in the title bar."), Label::Body_12, true), 0, wxTOP, FromDIP(6));
+        auto *reset = fusion_button(card, _L("Normal order"), false);
+        reset->Bind(wxEVT_BUTTON, [](wxCommandEvent &) {
+            if (AppConfig *cfg = wxGetApp().app_config) { cfg->set("fusion_tabs_order", ""); cfg->save(); }
+            if (MainFrame *mf = wxGetApp().mainframe) mf->fusion_apply_tabs();
+        });
+        c->Add(reset, 0, wxTOP, FromDIP(12));
+    }
+
+    // ---- print settings ----
+    {
+        wxBoxSizer *c = add_card(right, _L("Print settings"), "", &card);
+        add_option(card, c, _L("Keep my print settings when the printer changes"),
+                   _L("Infill, walls, layers, supports, brim, seam and so on stay the same and show as changed. Speeds and accelerations are the new printer's, unless you changed them."),
+                   "fusion_keep_print_settings", true);
     }
 
     // ---- devices ----

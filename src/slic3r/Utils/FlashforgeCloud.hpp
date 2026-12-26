@@ -21,7 +21,7 @@ public:
     static FlashforgeCloud &inst();
 
     struct Device { std::string id, name, model, status, serial, topic; };
-    struct ToolMap { int tool{0}; int slot{1}; std::string material, colour; };
+    struct ToolMap { int tool{0}; int slot{1}; std::string material, colour, slot_colour; };
 
     // finds FlashNetwork.dll in Flash Studio's folder and loads it (once); err explains what is missing
     bool        ensure_loaded(std::string &err);
@@ -42,7 +42,7 @@ public:
     bool light(const std::string &dev_id, bool on, std::string &err);
     bool state_control(const std::string &dev_id, const std::string &action, std::string &err); // "setClearPlatform"
     bool send_print(const std::string &dev_id, const std::string &gcode_path, const std::string &dst_name, bool start,
-                    const std::vector<ToolMap> &mapping, const std::function<bool(double)> &progress, std::string &err);
+                    const std::vector<ToolMap> &mapping, bool level_bed, bool flow_calibration, const std::function<bool(double)> &progress, std::string &err);
 
 private:
     FlashforgeCloud() = default;

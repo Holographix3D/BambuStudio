@@ -100,6 +100,9 @@ public:
     );
 
     ~PlateSettingsDialog();
+    // Solar3D Fusion: the printer the plate is for (label, preset name); fusion_printer() is empty when it wasn't changed
+    void        fusion_set_printers(const std::vector<std::pair<wxString, std::string>> &printers, const std::string &current);
+    std::string fusion_printer() const;
     void sync_bed_type(BedType type);
     void sync_print_seq(int print_seq = 0);
     void sync_first_layer_print_seq(int selection, const std::vector<int>& seq = std::vector<int>());
@@ -161,6 +164,9 @@ protected:
 
 protected:
     ComboBox* m_bed_type_choice { nullptr };
+    ComboBox* m_fusion_printer_choice { nullptr };
+    std::vector<std::pair<wxString, std::string>> m_fusion_printers;
+    std::string m_fusion_current;
     std::vector<BedType> m_cur_combox_bed_types;
     ComboBox* m_print_seq_choice { nullptr };
     ComboBox* m_first_layer_print_seq_choice { nullptr };

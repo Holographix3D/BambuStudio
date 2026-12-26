@@ -194,7 +194,15 @@ void PrintHostJobQueue::priv::bg_thread_main()
             source_to_remove = job.upload_data.source_path;
 
             if (! job.cancelled) {
-                perform_job(std::move(job));
+                // Solar3D Fusion: a problem with one file is shown for that file; the queue keeps working
+                try {
+                    perform_job(std::move(job));
+                } catch (const std::exception &e) {
+                    BOOST_LOG_TRIVIAL(error) << "PrintHostJobQueue: " << e.what();
+                    emit_error(wxString::FromUTF8(e.what()));
+                } catch (...) {
+                    emit_error("Unknown error while sending the file");
+                }
             }
 
             remove_source();

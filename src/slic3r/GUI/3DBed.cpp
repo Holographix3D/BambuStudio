@@ -678,7 +678,7 @@ void Bed3D::render_model(bool from_below) const
 
     GLModel* model = const_cast<GLModel*>(&m_model);
 
-    if (model->get_filename() != m_model_filename && model->init_from_file(m_model_filename)) {
+    if (model->get_filename() != m_model_filename && model->init_from_file_cached(m_model_filename)) {
         model->set_color(-1, m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR);
 
         update_model_offset();

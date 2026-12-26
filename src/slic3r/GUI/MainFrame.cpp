@@ -1371,7 +1371,8 @@ void MainFrame::show_calibration_button(bool show, bool is_BBL)
     else
         m_menubar->Remove(3);
 #else
-    topbar()->ShowCalibrationButton(show);
+    m_fusion_calib_wanted = show;
+    topbar()->ShowCalibrationButton(show && !ButtonsListCtrl::TabHidden("tab_calibration_active")); // Solar3D Fusion: can be turned off
 #endif
     show = is_BBL;
     // STUDIO-18116: locate the Calibration tab by its page pointer instead of relying on
@@ -1396,11 +1397,20 @@ void MainFrame::show_calibration_button(bool show, bool is_BBL)
                                ? static_cast<size_t>(fm_page_id)
                                : m_tabpanel->GetPageCount();
         m_tabpanel->InsertPage(insert_at, m_calibration, _L("Calibration"),
-                               std::string("tab_monitor_active"),
-                               std::string("tab_monitor_active"), false);
+                               std::string("tab_calibration_active"),
+                               std::string("tab_calibration_active"), false);
     } else {
         m_tabpanel->RemovePage(static_cast<size_t>(cal_page_id));
     }
+}
+
+void MainFrame::fusion_apply_tabs()
+{
+    if (m_tabpanel == nullptr) return;
+    m_tabpanel->GetBtnsListCtrl()->ApplyTabLayout();
+#ifndef __APPLE__
+    topbar()->ShowCalibrationButton(m_fusion_calib_wanted && !ButtonsListCtrl::TabHidden("tab_calibration_active"));
+#endif
 }
 
 void MainFrame::update_title_colour_after_set_title()

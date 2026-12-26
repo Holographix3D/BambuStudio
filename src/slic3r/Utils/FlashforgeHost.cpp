@@ -157,7 +157,10 @@ std::string FlashforgeHost::ifs_mapping_json(const boost::filesystem::path &gcod
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.size() >= 2 && line[0] == 'T' && isdigit((unsigned char) line[1])) {
             std::smatch m;
-            if (std::regex_search(line, m, tool_re)) used.insert(std::stoi(m[1]));
+            if (std::regex_search(line, m, tool_re)) {
+                const std::string num = m[1].str();
+                if (num.size() <= 2) used.insert(std::atoi(num.c_str())); // T255 / T1000 ... aren't filaments
+            }
         } else if (boost::starts_with(line, "; filament_colour = ")) {
             boost::split(colours, line.substr(20), boost::is_any_of(";"));
         } else if (boost::starts_with(line, "; filament_type = ")) {
@@ -281,7 +284,20 @@ bool FlashforgeHost::upload(PrintHostUpload upload_data, ProgressFn progress_fn,
 
     // multi-colour prints go through the IFS: tool N -> slot N+1
     int tool_count = 0;
-    std::string mapping = ifs_mapping_json(upload_data.source_path, tool_count);
+    std::string mapping;
+    if (upload_data.slots_chosen) {
+        mapping = "[";
+        for (const PrintHostToolSlot &t : upload_data.tool_slots) {
+            if (mapping.size() > 1) mapping += ",";
+            mapping += "{\"toolId\":" + std::to_string(t.tool) + ",\"slotId\":" + std::to_string(t.slot) + ",\"materialName\":\"" +
+                       json_escape(t.material) + "\",\"toolMaterialColor\":\"" + json_escape(t.tool_colour) + "\",\"slotMaterialColor\":\"" +
+                       json_escape(t.slot_colour) + "\"}";
+            ++tool_count;
+        }
+        mapping += "]";
+    } else
+        mapping = ifs_mapping_json(upload_data.source_path, tool_count);
+    const bool use_ifs = tool_count > (upload_data.slots_chosen ? 0 : 1);
     BOOST_LOG_TRIVIAL(info) << "Flashforge: IFS mapping " << mapping;
 
     if (is_cloud()) {
@@ -296,13 +312,14 @@ bool FlashforgeHost::upload(PrintHostUpload upload_data, ProgressFn progress_fn,
                 m.slot     = it.second.get<int>("slotId", 1);
                 m.material = it.second.get<std::string>("materialName", "PLA");
                 m.colour   = it.second.get<std::string>("toolMaterialColor", "#FFFFFF");
+                m.slot_colour = it.second.get<std::string>("slotMaterialColor", m.colour);
                 maps.push_back(m);
             }
         } catch (...) { maps.clear(); }
         size_t total = 0;
         try { total = (size_t) fs::file_size(upload_data.source_path); } catch (...) {}
         std::string err;
-        bool ok = FlashforgeCloud::inst().send_print(m_host.substr(6), upload_data.source_path.string(), filename, start, maps,
+        bool ok = FlashforgeCloud::inst().send_print(m_host.substr(6), upload_data.source_path.string(), filename, start, maps, upload_data.level_bed, upload_data.flow_calibration,
             [&](double frac) {
                 bool cancel = false;
                 Http::Progress p(0, 0, total, (size_t) (frac * double(total)));
@@ -319,11 +336,11 @@ bool FlashforgeHost::upload(PrintHostUpload upload_data, ProgressFn progress_fn,
         .header("checkCode", m_check_code)
         .header("fileSize", file_size)
         .header("printNow", start ? "true" : "false")
-        .header("levelingBeforePrint", "true")
-        .header("flowCalibration", "false")
+        .header("levelingBeforePrint", upload_data.level_bed ? "true" : "false")
+        .header("flowCalibration", upload_data.flow_calibration ? "true" : "false")
         .header("firstLayerInspection", "false")
         .header("timeLapseVideo", "false")
-        .header("useMatlStation", tool_count > 1 ? "true" : "false")
+        .header("useMatlStation", use_ifs ? "true" : "false")
         .header("gcodeToolCnt", std::to_string(tool_count))
         .header("materialMappings", base64_encode(mapping))
         .form_add_file("gcodeFile", upload_data.source_path.string(), filename)

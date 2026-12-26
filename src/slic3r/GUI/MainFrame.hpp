@@ -403,6 +403,8 @@ public:
     // Solar3D Fusion: pick the Device page (live AD5X page, printer web page, or the setup page)
     void        fusion_show_device_page(bool force = false);
     void        fusion_show_setup_page(bool force = true); // the connect page, also when a connection exists
+    void fusion_apply_tabs();            // order and visibility of the tabs changed on the Fusion tab
+    bool m_fusion_calib_wanted{true};    // the title bar's Calibration button, before the user's choice
     void        fusion_select_settings_tab();
     std::string m_fusion_device_key;
     FusionModelsPanel   *m_fusion_models{nullptr};

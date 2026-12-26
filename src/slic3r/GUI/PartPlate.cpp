@@ -521,7 +521,8 @@ void PartPlate::calc_vertex_for_plate_name(GLTexture &texture, GLModel &gl_model
 {
 	if (texture.get_width() > 0 && texture.get_height()) {
 	    wxCoord   w, h;
-        auto      bed_ext = get_extents(m_partplate_list->m_shape);
+        // Solar3D Fusion: from this plate's own bed (plates can have different printers)
+        auto      bed_ext = get_extents(m_raw_shape.size() >= 3 ? m_raw_shape : m_partplate_list->m_shape);
 		auto      factor  = bed_ext.size()(1) / 200.0;
 		ExPolygon poly;
 		float     offset_x = 1;
@@ -542,7 +543,7 @@ void PartPlate::calc_vertex_for_plate_name(GLTexture &texture, GLModel &gl_model
 
 void PartPlate::calc_vertex_for_plate_name_edit_icon(GLTexture *texture, int index, GLModel &gl_model)
 {
-    auto    bed_ext = get_extents(m_partplate_list->m_shape);
+    auto    bed_ext = get_extents(m_raw_shape.size() >= 3 ? m_raw_shape : m_partplate_list->m_shape);
 	auto    factor  = bed_ext.size()(1) / 200.0;
 	wxCoord w, h;
 	h = int(factor * 16);
@@ -616,49 +617,41 @@ void PartPlate::render_logo_texture(GLTexture &logo_texture, GLModel &logo_buffe
 	}
 }
 
+// Solar3D Fusion: bed pictures are drawn from SVG files at 2048 px, which takes a moment. Each one is made once and kept,
+// so clicking between plates of different printers doesn't make them again. (Never freed: the GL context is gone before statics are.)
+static GLTexture *fusion_cached_bed_picture(const std::string &filename)
+{
+    static auto &cache = *new std::map<std::string, GLTexture *>();
+    auto it = cache.find(filename);
+    if (it != cache.end())
+        return it->second;
+    GLTexture *tex = nullptr;
+    boost::system::error_code ec;
+    if (boost::filesystem::exists(filename, ec)) {
+        tex = new GLTexture();
+        const GLint max_tex_size = OpenGLManager::get_gl_info().get_max_tex_size();
+        const GLint size         = (max_tex_size < 2048) ? max_tex_size : 2048;
+        // .png: uploaded uncompressed straight away (compressing in the background left beds black for a while)
+        const bool ok = boost::algorithm::iends_with(filename, ".png") ? tex->load_from_file(filename, true, GLTexture::None, true) :
+                                                                         tex->load_from_svg_file(filename, true, false, false, size);
+        if (!ok) { delete tex; tex = nullptr; }
+    }
+    if (tex == nullptr)
+        BOOST_LOG_TRIVIAL(warning) << boost::format("load bed picture from %1% failed!") % filename;
+    cache[filename] = tex;
+    return tex;
+}
+
 void PartPlate::render_logo(bool bottom, bool render_cali)
 {
 	// render printer custom texture logo
     auto real_gcode = wxGetApp().plater()->only_gcode_mode();
-	if (m_partplate_list->m_logo_texture_filename.empty()) {
-		m_partplate_list->m_logo_texture.reset();
-    } else {
-        if (m_partplate_list->m_logo_texture.get_id() == 0 || m_partplate_list->m_logo_texture.get_source() != m_partplate_list->m_logo_texture_filename) {
-            m_partplate_list->m_logo_texture.reset();
-
-            if (boost::algorithm::iends_with(m_partplate_list->m_logo_texture_filename, ".svg")) {
-                // starts generating the main texture, compression will run asynchronously
-                GLint max_tex_size  = OpenGLManager::get_gl_info().get_max_tex_size();
-                GLint logo_tex_size = (max_tex_size < 2048) ? max_tex_size : 2048;
-                if (!m_partplate_list->m_logo_texture.load_from_svg_file(m_partplate_list->m_logo_texture_filename, true, false, false, logo_tex_size)) {
-                    BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % m_partplate_list->m_logo_texture_filename;
-                    return;
-                }
-            } else if (boost::algorithm::iends_with(m_partplate_list->m_logo_texture_filename, ".png")) {
-                // Upload uncompressed RGBA immediately.
-                // MultiThreaded DXT used to allocate an empty compressed texture and fill it
-                // asynchronously; the temporary preview path (see 3DBed) was removed, so large /
-                // fully-opaque custom bed PNGs often stayed black until compress+upload finished
-                // (and without request_extra_frame they could stay black forever when idle).
-                if (!m_partplate_list->m_logo_texture.load_from_file(m_partplate_list->m_logo_texture_filename, true, GLTexture::None, true)) {
-                    BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % m_partplate_list->m_logo_texture_filename;
-                    return;
-                }
-            } else {
-                BOOST_LOG_TRIVIAL(warning)
-                                            << boost::format("can not load logo texture from %1%, unsupported format") % m_partplate_list->m_logo_texture_filename;
-                return;
-            }
-        } else if (m_partplate_list->m_logo_texture.unsent_compressed_data_available()) {
-            // sends to gpu the already available compressed levels of the main texture
-            m_partplate_list->m_logo_texture.send_compressed_data_to_gpu();
-
-            // the temporary texture is not needed anymore, reset it
-            // if (temp_texture->get_id() != 0)
-            //    temp_texture->reset();
-
-            // canvas.request_extra_frame();
-        }
+	if (!m_partplate_list->m_logo_texture_filename.empty()) {
+        GLTexture *logo_texture = fusion_cached_bed_picture(m_partplate_list->m_logo_texture_filename);
+        if (logo_texture == nullptr)
+            return;
+        if (logo_texture->unsent_compressed_data_available())
+            logo_texture->send_compressed_data_to_gpu(); // sends to gpu the already available compressed levels of the main texture
         BoundingBoxf3 box_in_plate_origin;
         if (fusion_bed_picture_on_print_area()) {
             fusion_update_logo_for_print_area();
@@ -669,7 +662,7 @@ void PartPlate::render_logo(bool bottom, bool render_cali)
 			}
         }
         if (m_logo_triangles.is_initialized() && !real_gcode) {
-			render_logo_texture(m_partplate_list->m_logo_texture, m_logo_triangles, bottom);
+			render_logo_texture(*logo_texture, m_logo_triangles, bottom);
 		}
         if (!m_partplate_list->render_bedtype_logo) {
 			return;
@@ -700,6 +693,7 @@ void PartPlate::render_logo(bool bottom, bool render_cali)
 	// render bed textures
     if (!real_gcode) {
         for (auto &part : m_partplate_list->bed_texture_info[bed_type_idx].parts) {
+            if (!part.texture) part.texture = fusion_cached_bed_picture(resources_dir() + "/images/" + part.filename);
             if (part.texture) {
                 if (part.buffer && part.buffer->is_initialized()
                     //&& part.vbo_id != 0
@@ -737,6 +731,7 @@ void PartPlate::render_logo(bool bottom, bool render_cali)
     int  language_idx = (int) (is_zh ? ExtruderOnlyAreaType::Chinese:ExtruderOnlyAreaType::Engilish);
     if (!is_single_extruder && !real_gcode) {
         for (auto &part : m_partplate_list->extruder_only_area_info[language_idx].parts) {
+            if (!part.texture) part.texture = fusion_cached_bed_picture(resources_dir() + "/images/" + part.filename);
             if (part.texture) {
                 if (part.buffer && part.buffer->is_initialized()) {
                     if (part.offset.x() != m_origin.x() || part.offset.y() != m_origin.y()) {
@@ -5253,10 +5248,7 @@ void PartPlateList::release_icon_textures()
 	PartPlateList::is_load_cali_texture = false;
 	for (int i = 0; i < btCount; i++) {
 		for (auto& part: bed_texture_info[i].parts) {
-			if (part.texture) {
-				part.texture->reset();
-				delete part.texture;
-			}
+			part.texture = nullptr; // kept in fusion_cached_bed_picture
 			if (part.vbo_id != 0) {
 				glsafe(::glDeleteBuffers(1, &part.vbo_id));
 				part.vbo_id = 0;
@@ -5268,10 +5260,7 @@ void PartPlateList::release_icon_textures()
 	}
     for (int i = 0; i < (unsigned char)ExtruderOnlyAreaType::btAreaCount; i++) {
         for (auto &part : extruder_only_area_info[i].parts) {
-            if (part.texture) {
-                part.texture->reset();
-                delete part.texture;
-            }
+            part.texture = nullptr; // kept in fusion_cached_bed_picture
             if (part.vbo_id != 0) {
                 glsafe(::glDeleteBuffers(1, &part.vbo_id));
                 part.vbo_id = 0;
@@ -5381,6 +5370,15 @@ void PartPlateList::reset_size(int width, int depth, int height, bool reload_obj
 		// Solar3D Fusion: plates with their own printers: move the parts along with their plates
 		m_plate_height = height;
 		fusion_refresh_layout(true);
+		if (update_shapes)
+			set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
+		return;
+	}
+	if (m_plater && m_plate_height != height && fusion_any_plate_printer()) {
+		// Solar3D Fusion: same spacing, only the sidebar printer's height changed: no plate or part has to move
+		m_plate_height = height;
+		for (unsigned int i = 0; i < (unsigned int) m_plate_list.size(); ++i)
+			m_plate_list[i]->set_pos_and_size(m_plate_list[i]->m_origin, m_plate_width, m_plate_depth, m_plate_height, false, false);
 		if (update_shapes)
 			set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
 		return;
@@ -7078,6 +7076,7 @@ void PartPlateList::render(bool bottom, bool only_current, bool only_body, int h
 {
 	const std::lock_guard<std::mutex> local_lock(m_plates_mutex);
 	std::vector<PartPlate*>::iterator it = m_plate_list.begin();
+	if (!bottom) fusion_preload_beds();
 
     m_plate_hover_index  = -1;
     m_plate_hover_action = -1;
@@ -7213,6 +7212,7 @@ bool PartPlateList::set_shapes(const Pointfs              &shape,
                                float                       height_to_rod)
 {
 	const std::lock_guard<std::mutex> local_lock(m_plates_mutex);
+	++m_fusion_shapes_built;
 	m_shape = shape;
 	m_exclude_areas = exclude_areas;
     m_wrapping_exclude_areas = wrapping_exclude_areas;
@@ -8031,13 +8031,11 @@ void PartPlateList::BedTextureInfo::TexturePart::update_buffer()
 
 void PartPlateList::BedTextureInfo::TexturePart::reset()
 {
-    if (texture) {
-        texture->reset();
-        delete texture;
-    }
+    texture = nullptr; // Solar3D Fusion: kept in fusion_cached_bed_picture
     if (buffer) {
         release_vbo();
         delete buffer;
+        buffer = nullptr;
     }
 }
 
@@ -8376,21 +8374,7 @@ void PartPlateList::load_bedtype_textures(const VendorProfile::PrinterModel *pri
 	if (PartPlateList::is_load_bedtype_textures) return;
 
     init_bed_type_info(printer_model, current_extruder_count);
-	GLint max_tex_size = OpenGLManager::get_gl_info().get_max_tex_size();
-	GLint logo_tex_size = (max_tex_size < 2048) ? max_tex_size : 2048;
-	for (int i = 0; i < (unsigned int)btCount; ++i) {
-		for (int j = 0; j < bed_texture_info[i].parts.size(); j++) {
-			std::string filename = resources_dir() + "/images/" + bed_texture_info[i].parts[j].filename;
-			if (boost::filesystem::exists(filename)) {
-				PartPlateList::bed_texture_info[i].parts[j].texture = new GLTexture();
-				if (!PartPlateList::bed_texture_info[i].parts[j].texture->load_from_svg_file(filename, true, false, false, logo_tex_size)) {
-					BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
-				}
-			} else {
-				BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
-			}
-		}
-	}
+	// Solar3D Fusion: the pictures themselves are loaded when a plate type is first drawn
 	PartPlateList::is_load_bedtype_textures = true;
 }
 
@@ -8401,21 +8385,6 @@ void PartPlateList::load_extruder_only_area_textures() {
     if (!ok) {
         PartPlateList::is_load_extruder_only_area_textures = true;
         return;
-    }
-    GLint max_tex_size  = OpenGLManager::get_gl_info().get_max_tex_size();
-    GLint logo_tex_size = (max_tex_size < 2048) ? max_tex_size : 2048;
-    for (int i = 0; i < (unsigned int) ExtruderOnlyAreaType::btAreaCount; ++i) {
-        for (int j = 0; j < extruder_only_area_info[i].parts.size(); j++) {
-            std::string filename = resources_dir() + "/images/" + extruder_only_area_info[i].parts[j].filename;
-            if (boost::filesystem::exists(filename)) {
-                PartPlateList::extruder_only_area_info[i].parts[j].texture = new GLTexture();
-                if (!PartPlateList::extruder_only_area_info[i].parts[j].texture->load_from_svg_file(filename, true, false, false, logo_tex_size)) {
-                    BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
-                }
-            } else {
-                BOOST_LOG_TRIVIAL(warning) << boost::format("load logo texture from %1% failed!") % filename;
-            }
-        }
     }
     PartPlateList::is_load_extruder_only_area_textures = true;
 }
@@ -8501,7 +8470,8 @@ void PartPlate::fusion_ui_offsets(Vec2d &icons, Vec2d &name, Vec2d &number) cons
         return;
     BoundingBoxf own(m_raw_shape), list(m_partplate_list->m_shape);
     icons  = Vec2d(own.max.x() - list.max.x(), own.max.y() - list.max.y()); // right edge, top
-    name   = Vec2d(own.min.x() - list.min.x(), own.max.y() - list.max.y()); // left edge, top
+    // the name isn't moved: it is built from the plate's own bed (calc_vertex_for_plate_name). Moving it by the difference to the
+    // sidebar printer's bed put it on the plate above when that bed had changed since the name was built.
     number = Vec2d(own.max.x() - list.max.x(), own.min.y() - list.min.y()); // right edge, bottom
 }
 
@@ -8674,6 +8644,47 @@ bool PartPlateList::fusion_refresh_layout(bool move_instances)
         return true;
     }
     return false;
+}
+
+// The beds (3D model and picture) of every printer the plates use are loaded ahead, so clicking a plate shows its bed at once:
+// the models on a worker thread, the pictures one per drawn frame (they need the GL context).
+void PartPlateList::fusion_preload_beds()
+{
+    if (m_plater == nullptr || wxGetApp().preset_bundle == nullptr)
+        return;
+    std::string key;
+    for (PartPlate *plate : m_plate_list)
+        if (plate) key += plate->fusion_printer_name() + "\n";
+    if (key != m_fusion_preload_for) {
+        m_fusion_preload_for = key;
+        std::set<std::string> done;
+        for (PartPlate *plate : m_plate_list) {
+            const std::string name = plate ? plate->fusion_printer_name() : "";
+            if (name.empty() || !done.insert(name).second) continue;
+            const Preset *preset = wxGetApp().preset_bundle->printers.find_preset(name, false);
+            if (preset == nullptr) continue;
+            // the same choice as Plater::set_bed_shape
+            std::string model   = preset->config.has("bed_custom_model") ? preset->config.opt_string("bed_custom_model") : "";
+            std::string picture = preset->config.has("bed_custom_texture") ? preset->config.opt_string("bed_custom_texture") : "";
+            const Preset *base = preset->is_system ? preset : wxGetApp().preset_bundle->printers.get_preset_base(*preset);
+            if (base != nullptr) {
+                if (model.empty()) model = PresetUtils::system_printer_bed_model(*base);
+                if (picture.empty() && !const_cast<Preset *>(base)->is_bbl_vendor_preset(wxGetApp().preset_bundle)) picture = PresetUtils::system_printer_bed_texture(*base);
+            }
+            std::replace(model.begin(), model.end(), '\\', '/');
+            std::replace(picture.begin(), picture.end(), '\\', '/');
+            if (!model.empty()) GLModel::preload_file(model);
+            if (!picture.empty()) m_fusion_preload.push_back(picture);
+        }
+        return; // pictures start with the next frame, so this one isn't held up
+    }
+    if (!m_fusion_preload.empty()) {
+        const std::string file = m_fusion_preload.back();
+        m_fusion_preload.pop_back();
+        fusion_cached_bed_picture(file);
+        if (!m_fusion_preload.empty())
+            if (GLCanvas3D *canvas = m_plater->get_current_canvas3D()) canvas->schedule_extra_frame(200);
+    }
 }
 
 void PartPlateList::fusion_rebuild_shapes()

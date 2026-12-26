@@ -5,6 +5,9 @@
 #include "GUI_App.hpp"
 #include "wxExtensions.hpp"
 #include "Widgets/Button.hpp"
+#include "libslic3r/AppConfig.hpp"
+#include <boost/algorithm/string.hpp>
+#include <algorithm>
 
 //BBS set font size
 #include "Widgets/Label.hpp"
@@ -181,6 +184,9 @@ void ButtonsListCtrl::SetSelection(int sel)
     m_pageButtons[m_selection]->SetSelected(true);
     m_pageButtons[m_selection]->SetTextColor(text_color);
     
+    // Solar3D Fusion: a hidden tab shows while its page is open
+    for (size_t i = 0; i < m_pageKeys.size(); ++i)
+        if (TabHidden(m_pageKeys[i]) && m_pageButtons[i]->IsShown() != ((int) i == m_selection)) { ApplyTabLayout(); break; }
     Refresh();
 }
 
@@ -219,7 +225,11 @@ bool ButtonsListCtrl::InsertPage(size_t n, const wxString &text, bool bSelect /*
     btn->SetTextColor(text_color);
     btn->SetInactiveIcon(inactive_bmp_name);
     btn->SetSelected(false);
+    for (auto type : {wxEVT_LEFT_DOWN, wxEVT_MOTION, wxEVT_LEFT_UP})
+        btn->Bind(type, [this, btn](wxMouseEvent &e) { OnTabMouse(e, btn); });
+    btn->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent &e) { e.Skip(); m_dragTab = nullptr; m_dragging = false; });
     btn->Bind(wxEVT_BUTTON, [this, btn](wxCommandEvent& event) {
+        if (m_skipClick) { m_skipClick = false; return; } // the end of a drag, not a click
         if (auto it = std::find(m_pageButtons.begin(), m_pageButtons.end(), btn); it != m_pageButtons.end()) {
             auto sel = it - m_pageButtons.begin();
             //do it later
@@ -236,7 +246,9 @@ bool ButtonsListCtrl::InsertPage(size_t n, const wxString &text, bool bSelect /*
     // Icon-only stay fixed (proportion 0) at their own min size
     wxSizerFlags flags = text.empty() ? wxSizerFlags(0) : wxSizerFlags(1);
     m_buttons_sizer->Insert(n, btn, flags.Align(wxALIGN_CENTER_VERTICAL));
-    m_sizer->Layout();
+    m_pageKeys.insert(m_pageKeys.begin() + n, bmp_name);
+    if (m_selection >= (int) n) ++m_selection; // the selected page moved up; its button keeps its colour
+    ApplyTabLayout();
     return true;
 }
 
@@ -244,14 +256,139 @@ void ButtonsListCtrl::RemovePage(size_t n)
 {
     Button* btn = m_pageButtons[n];
     m_pageButtons.erase(m_pageButtons.begin() + n);
-    m_buttons_sizer->Remove(n);
+    m_pageKeys.erase(m_pageKeys.begin() + n);
+    if (m_selection == (int) n) m_selection = -1;
+    else if (m_selection > (int) n) --m_selection;
+    m_buttons_sizer->Detach(btn);
+    if (m_dragTab == btn) { m_dragTab = nullptr; m_dragging = false; }
 #if __WXOSX__
     RemoveChild(btn);
 #else
     btn->Reparent(nullptr);
 #endif
     btn->Destroy();
+    ApplyTabLayout();
+}
+
+static std::vector<std::string> fusion_tab_list(const std::string &setting)
+{
+    std::vector<std::string> list;
+    auto *cfg = Slic3r::GUI::wxGetApp().app_config;
+    if (cfg != nullptr && !cfg->get(setting).empty())
+        boost::split(list, cfg->get(setting), boost::is_any_of(","));
+    return list;
+}
+
+bool ButtonsListCtrl::TabCanHide(const std::string &key)
+{
+    return !key.empty() && key != "tab_fusion_settings" && key != "tab_home_active" && key != "tab_3d_active" && key != "tab_preview_active";
+}
+
+bool ButtonsListCtrl::TabHidden(const std::string &key)
+{
+    const auto hidden = fusion_tab_list("fusion_tabs_hidden");
+    return TabCanHide(key) && std::find(hidden.begin(), hidden.end(), key) != hidden.end();
+}
+
+void ButtonsListCtrl::ApplyTabLayout()
+{
+    // the saved order first; tabs it doesn't know follow the tab they normally come after
+    const auto saved = fusion_tab_list("fusion_tabs_order");
+    m_order.clear();
+    for (const std::string &key : saved)
+        for (size_t i = 0; i < m_pageKeys.size(); ++i)
+            if (m_pageKeys[i] == key && std::find(m_order.begin(), m_order.end(), (int) i) == m_order.end()) m_order.push_back((int) i);
+    for (size_t i = 0; i < m_pageKeys.size(); ++i) {
+        if (std::find(m_order.begin(), m_order.end(), (int) i) != m_order.end()) continue;
+        auto before = i > 0 ? std::find(m_order.begin(), m_order.end(), (int) i - 1) : m_order.end();
+        if (i > 0 && before != m_order.end()) m_order.insert(before + 1, (int) i);
+        else m_order.insert(i == 0 ? m_order.begin() : m_order.end(), (int) i);
+    }
+
+    for (Button *btn : m_pageButtons) m_buttons_sizer->Detach(btn);
+    for (int page : m_order) {
+        Button *btn = m_pageButtons[page];
+        // Labeled tabs share the room equally, icon-only ones keep their size
+        m_buttons_sizer->Add(btn, wxSizerFlags(btn->GetLabel().empty() ? 0 : 1).Align(wxALIGN_CENTER_VERTICAL));
+        // a hidden tab still shows while its page is open (for example when a message leads to the Device tab)
+        const bool show = page == m_selection || !TabHidden(m_pageKeys[page]);
+        btn->Show(show);
+        m_buttons_sizer->Show(btn, show);
+    }
     m_sizer->Layout();
+    Refresh();
+}
+
+void ButtonsListCtrl::OnTabMouse(wxMouseEvent &event, Button *btn)
+{
+    event.Skip();
+    const int x = ScreenToClient(btn->ClientToScreen(event.GetPosition())).x;
+    if (event.LeftDown()) {
+        m_dragTab   = btn;
+        m_dragX     = x;
+        m_dragging  = false;
+        m_skipClick = false;
+        return;
+    }
+    if (m_dragTab == nullptr) return;
+    if (event.LeftUp()) {
+        const bool was = m_dragging;
+        m_dragTab  = nullptr;
+        m_dragging = false;
+        if (was) {
+            m_skipClick = true;
+            CallAfter([this]() { m_skipClick = false; });
+            btn->SetCursor(wxNullCursor);
+            std::vector<std::string> keys;
+            for (int page : m_order) keys.push_back(m_pageKeys[page]);
+            if (auto *cfg = Slic3r::GUI::wxGetApp().app_config) {
+                // keep the place of tabs that aren't there at the moment
+                for (const std::string &old : fusion_tab_list("fusion_tabs_order"))
+                    if (std::find(keys.begin(), keys.end(), old) == keys.end()) keys.push_back(old);
+                cfg->set("fusion_tabs_order", boost::algorithm::join(keys, ","));
+                cfg->save();
+            }
+        }
+        return;
+    }
+    if (!event.Dragging() || !event.LeftIsDown()) return;
+    if (!m_dragging) {
+        if (std::abs(x - m_dragX) < 10 * em_unit(this) / 10) return;
+        m_dragging = true;
+        btn->SetCursor(wxCursor(wxCURSOR_SIZEWE));
+    }
+    // take the place of the tab under the pointer once past its middle
+    const int page = int(std::find(m_pageButtons.begin(), m_pageButtons.end(), btn) - m_pageButtons.begin());
+    auto      from = std::find(m_order.begin(), m_order.end(), page);
+    if (from == m_order.end()) return;
+    for (auto to = m_order.begin(); to != m_order.end(); ++to) {
+        Button *other = m_pageButtons[*to];
+        if (to == from || !other->IsShown()) continue;
+        const wxRect r   = other->GetRect();
+        const int    mid = r.x + r.width / 2;
+        if ((to < from && x < mid) || (to > from && x > mid)) {
+            if (to > from) { // the furthest one passed
+                auto last = to;
+                for (auto t = to; t != m_order.end(); ++t) {
+                    Button *b = m_pageButtons[*t];
+                    if (b->IsShown() && x > b->GetRect().x + b->GetRect().width / 2) last = t;
+                }
+                std::rotate(from, from + 1, last + 1);
+            } else
+                std::rotate(to, from, from + 1);
+            // show the new order (without saving it yet)
+            for (Button *b : m_pageButtons) m_buttons_sizer->Detach(b);
+            for (int p : m_order) {
+                Button    *b    = m_pageButtons[p];
+                const bool show = b->IsShown();
+                m_buttons_sizer->Add(b, wxSizerFlags(b->GetLabel().empty() ? 0 : 1).Align(wxALIGN_CENTER_VERTICAL));
+                m_buttons_sizer->Show(b, show);
+            }
+            m_sizer->Layout();
+            Refresh();
+            break;
+        }
+    }
 }
 
 bool ButtonsListCtrl::SetPageImage(size_t n, const std::string& bmp_name) const
